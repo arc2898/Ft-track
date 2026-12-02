@@ -19,8 +19,6 @@
 
 **Self Track** is an open-source, privacy-first Android system monitor built for **Android 8.0 Oreo (API 26) and newer**. It runs continuously in the background, sampling battery, network, and device usage telemetry **every 1 second**, storing all historical records locally on-device in SQLite with zero cloud uploads.
 
-Repository: **[https://github.com/arc2898/Self-Track](https://github.com/arc2898/Self-Track)**
-
 ---
 
 ## Key Features
@@ -105,9 +103,8 @@ wifiDelta   = max(0, totalDelta - mobileDelta)   // when Wi-Fi transport is acti
 
 ---
 
-## Creator
-
-<img src="docs/arc_pfp.png" alt="arc" width="64" height="64" />
-
-**Created by arc** ([@arc2898](https://github.com/arc2898/Self-Track))
-Open-source project released at **[https://github.com/arc2898/Self-Track](https://github.com/arc2898/Self-Track)**.
+## Screenshots
+<img src="screenshots/home.png"/>
+<img src="screenshots/battery.png"/>
+<img src="screenshots/network.png"/>
+<img src="screenshots/settings.png"/>
