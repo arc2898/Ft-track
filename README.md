@@ -40,6 +40,18 @@
 
 ---
 
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="Screenshots/home.png" width="160"/></td>
+    <td><img src="Screenshots/battery.png" width="160"/></td>
+    <td><img src="Screenshots/network.png" width="160"/></td>
+    <td><img src="Screenshots/settings.png" width="160"/></td>
+  </tr>
+</table>
+
 ## How Self Track Works
 
 ### 1. Continuous 1-Second Telemetry Loop (`SelfTrackEngine`)
@@ -100,11 +112,3 @@ wifiDelta   = max(0, totalDelta - mobileDelta)   // when Wi-Fi transport is acti
    ```bash
    ./gradlew assembleDebug testDebugUnitTest
    ```
-
----
-
-## Screenshots
-<img src="screenshots/home.png"/>
-<img src="screenshots/battery.png"/>
-<img src="screenshots/network.png"/>
-<img src="screenshots/settings.png"/>
