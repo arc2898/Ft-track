@@ -20,6 +20,12 @@ import com.arc2898.selftrack.util.Formatters
 object NotificationHelper {
     const val CHANNEL_MONITOR = "self_track_monitor"
     const val CHANNEL_ALERTS = "self_track_alerts"
+
+    // Notification channels by alert category.
+    const val CHANNEL_ALERTS_INFO = "self_track_alerts_info"
+    const val CHANNEL_ALERTS_NOTICE = "self_track_alerts_notice"
+    const val CHANNEL_ALERTS_WARNING = "self_track_alerts_warning"
+    const val CHANNEL_ALERTS_CRITICAL = "self_track_alerts_critical"
     const val MONITOR_NOTIFICATION_ID = 1001
     private const val ALERT_CHARGE_ID = 2001
     private const val ALERT_TEMP_ID = 2002
@@ -51,6 +57,19 @@ object NotificationHelper {
 
         nm.createNotificationChannel(monitorChannel)
         nm.createNotificationChannel(alertChannel)
+
+        // One notification channel per alert category.
+        val categoryChannels = listOf(
+            CHANNEL_ALERTS_INFO to "Information",
+            CHANNEL_ALERTS_NOTICE to "Notice",
+            CHANNEL_ALERTS_WARNING to "Warnings",
+            CHANNEL_ALERTS_CRITICAL to "Critical"
+        )
+        categoryChannels.forEach { (id, name) ->
+            val importance = if (id == CHANNEL_ALERTS_CRITICAL) NotificationManager.IMPORTANCE_HIGH
+                else NotificationManager.IMPORTANCE_DEFAULT
+            nm.createNotificationChannel(NotificationChannel(id, name, importance))
+        }
     }
 
     fun buildMonitorNotification(
@@ -111,46 +130,5 @@ object NotificationHelper {
             .build()
     }
 
-    fun postBatteryAlert(context: Context, type: AlertType, title: String, message: String) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
-        }
 
-        ensureChannels(context)
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        val openIntent = PendingIntent.getActivity(
-            context,
-            10 + type.ordinal,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val id = when (type) {
-            AlertType.CHARGE_TARGET -> ALERT_CHARGE_ID
-            AlertType.OVERHEAT -> ALERT_TEMP_ID
-            AlertType.LOW_BATTERY -> ALERT_LOW_ID
-        }
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_stat_selftrack)
-            .setContentTitle(title)
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setAutoCancel(true)
-            .setContentIntent(openIntent)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .build()
-
-        nm.notify(id, notification)
-    }
-
-    enum class AlertType {
-        CHARGE_TARGET, OVERHEAT, LOW_BATTERY
-    }
 }

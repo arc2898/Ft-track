@@ -101,6 +101,13 @@ class SelfTrackEngine(context: Context) {
     private val networkCollector = NetworkCollector(appContext)
     private val deviceCollector = DeviceStatsCollector(appContext)
 
+    /** Separate alerts & warnings engine; collectors only feed it telemetry. */
+    val alertEngine = com.arc2898.selftrack.alerts.AlertEngine(
+        context = appContext,
+        db = db,
+        familyDeviceIds = { emptyList() }
+    )
+
     private val _uiState = MutableStateFlow(TelemetryUiState(settings = prefs.settings.value))
     val uiState: StateFlow<TelemetryUiState> = _uiState.asStateFlow()
 
@@ -303,6 +310,12 @@ class SelfTrackEngine(context: Context) {
                 _uiState.update { it.copy(networkLabLastResult = result, networkLabResults = db.getNetworkLabResults()) }
             }
             _uiState.update { it.copy(networkLabRunning = false) }
+            runCatching {
+                alertEngine.speedTestFinished(
+                    kind.label + " finished" + (if (result.measured) "" else " (not measured)"),
+                    System.currentTimeMillis()
+                )
+            }
             result
         }
     }
@@ -797,7 +810,7 @@ class SelfTrackEngine(context: Context) {
         // Charge/drain session; a transition yields the finalized old session.
         val finalizedSession = updateBatterySession(bat, lastScreenOnState, nowWall, deltaMs)
 
-        // Check smart alerts
+        // Check smart alerts (separate AlertEngine; collectors only feed it)
         evaluateBatteryAlerts(bat, nowWall)
 
         // Device snapshot
@@ -829,6 +842,18 @@ class SelfTrackEngine(context: Context) {
             _uiState.value.permissions
         }
         val healthReport = buildBatteryHealthReport(bat, liveBatSnap, deviceSnap, netPoint, perms)
+
+        // Feed separate AlertEngine with normalized telemetry (not scattered notifications)
+        runCatching {
+            val todayBytes = _uiState.value.totalWifiRxBytes + _uiState.value.totalWifiTxBytes +
+                _uiState.value.totalMobileRxBytes + _uiState.value.totalMobileTxBytes
+            alertEngine.evaluateNetwork(netPoint, nowWall, todayBytes)
+            val totalStorageBytes = (storageTotal * 1_000_000_000.0).toLong()
+            val usedStorageBytes = (storageUsed * 1_000_000_000.0).toLong()
+            val freeStorageBytes = (totalStorageBytes - usedStorageBytes).coerceAtLeast(0L)
+            alertEngine.evaluateStorage(freeStorageBytes, totalStorageBytes, nowWall)
+            alertEngine.evaluateCpu(readCpuPercent(), nowWall)
+        }
 
         // Merge DB totals + pending deltas for instant 1s UI accuracy
         val (mergedWifi, mergedSim) = computeMergedNetworkLists(
@@ -968,6 +993,26 @@ class SelfTrackEngine(context: Context) {
         return delta
     }
 
+    // ---- sustained CPU reading (honest; null when /proc/stat unreadable) ----
+    @Volatile private var prevCpuTotal: Long = -1L
+    @Volatile private var prevCpuIdle: Long = -1L
+
+    private fun readCpuPercent(): Float? = runCatching {
+        val line = java.io.File("/proc/stat").readLines().firstOrNull { it.startsWith("cpu ") } ?: return null
+        val parts = line.trim().split(Regex("\\s+"))
+        if (parts.size < 5) return null
+        val user = parts[1].toLong(); val nice = parts[2].toLong(); val system = parts[3].toLong(); val idle = parts[4].toLong()
+        val iowait = parts.getOrNull(5)?.toLong() ?: 0L; val irq = parts.getOrNull(6)?.toLong() ?: 0L; val softirq = parts.getOrNull(7)?.toLong() ?: 0L
+        val total = user + nice + system + idle + iowait + irq + softirq
+        val idleTotal = idle + iowait
+        val pt = prevCpuTotal; val pi = prevCpuIdle
+        prevCpuTotal = total; prevCpuIdle = idleTotal
+        if (pt < 0L) return null
+        val dt = total - pt; val di = idleTotal - pi
+        if (dt <= 0L) return null
+        ((dt - di).toFloat() / dt.toFloat() * 100f).coerceIn(0f, 100f)
+    }.getOrNull()
+
     /** Test seam: current daily stats snapshot. */
     internal fun peekDailyStats(): DailyDeviceStats = currentDailyStats
 
@@ -1095,42 +1140,9 @@ class SelfTrackEngine(context: Context) {
     private fun evaluateBatteryAlerts(bat: BatteryPoint, nowMs: Long) {
         val cfg = prefs.settings.value
         val sessStart = activeBatterySession?.startTimeMs ?: nowMs
-
-        if (cfg.chargeTargetAlertEnabled && bat.onExternalPower && bat.level >= cfg.chargeTargetPercent) {
-            if (lastChargeAlertSessionStartMs != sessStart) {
-                lastChargeAlertSessionStartMs = sessStart
-                NotificationHelper.postBatteryAlert(
-                    appContext,
-                    NotificationHelper.AlertType.CHARGE_TARGET,
-                    "Charge Target Reached (${bat.level}%)",
-                    "Battery reached ${cfg.chargeTargetPercent}%. Unplugging now helps preserve long-term Li-ion battery health."
-                )
-            }
-        }
-
-        if (cfg.overheatAlertEnabled && bat.tempC >= cfg.overheatTempC) {
-            if (nowMs - lastOverheatAlertMs >= 10 * 60 * 1000L) {
-                lastOverheatAlertMs = nowMs
-                NotificationHelper.postBatteryAlert(
-                    appContext,
-                    NotificationHelper.AlertType.OVERHEAT,
-                    "Battery Temperature High (${Formatters.formatTempC(bat.tempC)})",
-                    "High temperature accelerates battery wear. Pause heavy apps or unplug fast charger briefly."
-                )
-            }
-        }
-
-        if (cfg.lowBatteryAlertEnabled && !bat.onExternalPower && bat.level <= cfg.lowBatteryPercent) {
-            if (lastLowAlertSessionStartMs != sessStart) {
-                lastLowAlertSessionStartMs = sessStart
-                NotificationHelper.postBatteryAlert(
-                    appContext,
-                    NotificationHelper.AlertType.LOW_BATTERY,
-                    "Low Battery (${bat.level}%)",
-                    "Avoid deep discharge below 15% when possible. Enable Battery Saver to extend remaining runtime."
-                )
-            }
-        }
+        // Delegate to the separate alerts & warnings engine. Notification code
+        // is no longer scattered through monitoring.
+        alertEngine.evaluateBattery(bat, sessStart, nowMs, cfg, null)
     }
 
     private fun buildBatteryHealthReport(

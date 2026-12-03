@@ -47,9 +47,12 @@ android {
     buildTypes {
         release {
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
+            // NOTE: release optimization (R8 shrink/obfuscate) was breaking
+            // release-only runtime behaviour ("app keeps stopping"; debug is
+            // the only working build). Keep release robust; re-enable + add
+            // keep rules in proguard once verified on-device.
             optimization {
-                enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+                enable = false
             }
         }
     }

@@ -44,7 +44,7 @@ class DatabaseMigrationTest {
         createV1Database()
 
         val helper = SelfTrackDatabaseHelper(context)
-        val db = helper.readableDatabase // triggers onUpgrade(1, 4)
+        val db = helper.readableDatabase // triggers onUpgrade(1, 5)
 
         // The new column exists and legacy rows were backfilled from bat_charging.
         val states = readChargeStates(db)
@@ -62,7 +62,7 @@ class DatabaseMigrationTest {
         assertTrue(indexExists(db, "idx_sessions_start"))
 
         // Version was bumped to the current schema (v4).
-        assertEquals(4, db.version)
+        assertEquals(5, db.version)
 
         helper.close()
     }
@@ -99,17 +99,17 @@ class DatabaseMigrationTest {
         // certainly must not fail on an unknown from-version).
         val helper2 = SelfTrackDatabaseHelper(context)
         val db = helper2.readableDatabase
-        assertEquals(4, db.version)
+        assertEquals(5, db.version)
         assertEquals(2, helper2.queryTelemetryHistory(sinceMs = 0L).first.size)
         helper2.close()
     }
 
     @Test
-    fun freshInstall_createsV4SchemaDirectly() {
+    fun freshInstall_createsV5SchemaDirectly() {
         val helper = SelfTrackDatabaseHelper(context)
         val db = helper.readableDatabase // onCreate path
 
-        assertEquals(4, db.version)
+        assertEquals(5, db.version)
         val columns = columnNames(db, "telemetry_samples")
         assertTrue(
             "expected bat_charge_state in $columns",

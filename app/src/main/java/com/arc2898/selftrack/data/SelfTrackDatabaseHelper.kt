@@ -212,6 +212,7 @@ class SelfTrackDatabaseHelper(context: Context) :
             """.trimIndent()
         )
         createDataExplorerTables(db)
+        createAlertsV5(db)
     }
 
     /** Structured Data Explorer tables. All additive; no destructive migration. */
@@ -356,6 +357,13 @@ class SelfTrackDatabaseHelper(context: Context) :
         """.trimIndent())
     }
 
+    private fun createAlertsV5(db: SQLiteDatabase) {
+        listOf(
+            "origin" to "TEXT NOT NULL DEFAULT 'REAL_DEVICE_WARNING'",
+            "kind" to "TEXT", "deep_link" to "TEXT", "dedupe_key" to "TEXT"
+        ).forEach { (col, def) -> runCatching { db.execSQL("ALTER TABLE alerts ADD COLUMN $col $def") } }
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Explicit, step-wise migrations. Never run destructively: a user's
         // stored telemetry is the whole point of the app, so every step is
@@ -428,6 +436,7 @@ class SelfTrackDatabaseHelper(context: Context) :
                         )
                     }
                 }
+                4 -> createAlertsV5(db)
                 else -> error("No migration path from DB version $version to $newVersion")
             }
             version++
@@ -1075,9 +1084,10 @@ class SelfTrackDatabaseHelper(context: Context) :
          * `app_network_usage`, `device_metrics`, `storage_snapshots`,
          * `speed_tests`, `thermal_events`, `alerts`, `paired_devices`, with
          * indexes; existing tables and user data are preserved. Any change
-         * here needs a matching `when` branch in [onUpgrade].
+         * here needs a matching `when` branch in [onUpgrade]. v5: adds
+         * `origin`, `kind`, `deep_link`, `dedupe_key` to `alerts`, additive.
          */
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
     }
 
     // ============================= Data Explorer =============================
@@ -1115,6 +1125,45 @@ class SelfTrackDatabaseHelper(context: Context) :
         deleted += db.delete("network_sessions", "start_ts < ? AND end_ts IS NOT NULL", arrayOf(cutoffMs.toString()))
         return deleted
     }
+
+    // ---- alerts (populated by the separate AlertEngine) ----
+
+    @Synchronized
+    fun insertAlert(
+        tsMs: Long, severity: String, title: String, body: String?,
+        category: String?, kind: String? = null, origin: String? = null,
+        deepLink: String? = null, dedupeKey: String? = null
+    ): Long {
+        return writableDatabase.insert("alerts", null, ContentValues().apply {
+            put("ts", tsMs); put("severity", severity); put("title", title)
+            put("body", body); put("category", category); put("acknowledged", 0)
+            put("origin", origin ?: "REAL_DEVICE_WARNING"); put("kind", kind); put("deep_link", deepLink); put("dedupe_key", dedupeKey)
+        })
+    }
+
+    @Synchronized
+    fun queryAlerts(limit: Int = 100): List<Map<String, String>> {
+        val rows = mutableListOf<Map<String, String>>()
+        readableDatabase.rawQuery("SELECT id, ts, severity, title, body, category, acknowledged, origin, kind, deep_link, dedupe_key FROM alerts ORDER BY ts DESC LIMIT ?", arrayOf(limit.toString())).use { c ->
+            while (c.moveToNext()) {
+                val row = LinkedHashMap<String, String>()
+                for (i in 0 until c.columnCount) row[c.getColumnName(i)] = if (c.isNull(i)) "" else c.getString(i)
+                rows += row
+            }
+        }
+        return rows
+    }
+
+    @Synchronized
+    fun acknowledgeAlert(id: Long): Boolean =
+        writableDatabase.update("alerts", ContentValues().apply { put("acknowledged", 1) }, "id = ?", arrayOf(id.toString())) > 0
+
+    @Synchronized
+    fun acknowledgeAllAlerts(): Int =
+        writableDatabase.update("alerts", ContentValues().apply { put("acknowledged", 1) }, "acknowledged = 0", null)
+
+    @Synchronized
+    fun clearAlerts(): Int = writableDatabase.delete("alerts", null, null)
 
     /** Clears one history table (data deletion). */
     @Synchronized
