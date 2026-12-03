@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   Auto Backup rules for Self Track (API < 31).
+
+   Self Track's privacy promise is that telemetry never leaves the device, so
+   the monitoring database and preferences must never be uploaded to Google
+   Drive via Auto Backup. Android excludes neither by default: SQLite databases
+   (domain "database") and SharedPreferences (domain "sharedpref") are both
+   included in backup unless explicitly excluded.
+
+   These excludes are defence in depth — the manifest also sets
+   android:allowBackup="false", which disables Auto Backup entirely. If
+   allowBackup is ever re-enabled, these rules keep the sensitive files local.
+
+   See https://developer.android.com/guide/topics/data/autobackup
+-->
+<full-backup-content>
+    <!-- Raw telemetry: per-second samples, charge sessions, per-SIM and
+         per-Wi-Fi usage including BSSIDs (persistent hardware identifiers). -->
+    <exclude
+        domain="database"
+        path="self_track.db" />
+    <exclude
+        domain="database"
+        path="self_track.db-shm" />
+    <exclude
+        domain="database"
+        path="self_track.db-wal" />
+
+    <!-- User settings and monitoring state. -->
+    <exclude
+        domain="sharedpref"
+        path="self_track_prefs.xml" />
+</full-backup-content>

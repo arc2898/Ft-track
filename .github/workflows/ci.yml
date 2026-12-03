@@ -1,0 +1,114 @@
+# CI for Self Track: build + unit tests on every push/PR, release APK on v* tags.
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+
+# Each job declares its own concurrency group below so superseded runs on the
+# same ref are cancelled (job groups are keyed by job name, so the two jobs
+# never block each other).
+
+jobs:
+  # ---------------------------------------------------------------------
+  # JOB A: build, unit tests, and lint — runs on every trigger.
+  # ---------------------------------------------------------------------
+  build-and-test:
+    name: build-and-test
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-build-and-test
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        # Matches gradle/gradle-daemon-jvm.properties (toolchainVersion=25),
+        # so the daemon runs on the provisioned JDK instead of downloading a
+        # second one at build time.
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        # ubuntu-latest runners ship with the Android SDK preinstalled,
+        # so android-actions/setup-android is not needed.
+
+      - name: Run unit tests and lint
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-reports
+          path: app/build/reports/
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------
+  # JOB B: build an unsigned release APK and publish a GitHub Release
+  #        — only when a tag matching v* is pushed.
+  # ---------------------------------------------------------------------
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-release
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        # Same JDK as the build-and-test job and gradle-daemon-jvm.properties,
+        # so the released APK is built with the toolchain the source declares.
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify tag matches versionName
+        # The APK must be built from a source whose declared version is the
+        # tag being released — otherwise tag, APK name and source disagree.
+        run: |
+          set -euo pipefail
+          version_name="$(sed -n 's/^[[:space:]]*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)"
+          tag_version="${GITHUB_REF_NAME#v}"
+          echo "tag=${GITHUB_REF_NAME} versionName=${version_name}"
+          if [ "$version_name" != "$tag_version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match versionName ${version_name}"
+            exit 1
+          fi
+
+      - name: Assemble unsigned release APK
+        # No signing config in the project -> app-release-unsigned.apk (expected).
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Rename APK for release
+        run: |
+          set -euo pipefail
+          apk="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          # Strip a leading 'v' from the tag: v1.0.0 -> self-track-1.0.0.apk
+          version="${GITHUB_REF_NAME#v}"
+          target="self-track-${version}.apk"
+          cp "$apk" "$target"
+          echo "APK_TARGET=$target" >> "$GITHUB_ENV"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.APK_TARGET }}
+            LICENSE
+          generate_release_notes: true

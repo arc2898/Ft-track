@@ -1,0 +1,45 @@
+# Never commit local.properties (contains machine-specific SDK paths) or build outputs.
+
+# Local configuration (machine-specific Android SDK location, etc.)
+local.properties
+/local.properties
+
+# Build outputs at any depth (/, app/, and any other module)
+build/
+.gradle/
+.kotlin/
+
+# Android Studio / IntelliJ project files
+.idea/
+*.iml
+
+# Signing material — must never be committed
+*.keystore
+*.jks
+*.p12
+*.pek
+
+# Packaged artifacts and intermediate dex
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Native build caches
+.externalNativeBuild/
+.cxx/
+
+# Emulator / profiling captures
+captures/
+
+# Heap dumps
+*.hprof
+
+# Environment files
+.env
+*.env
+
+# OS cruft
+.DS_Store
+
+# Note: gradle/wrapper/gradle-wrapper.jar is intentionally NOT ignored (it stays tracked).
