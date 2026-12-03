@@ -86,7 +86,13 @@ class SelfTrackEngine(context: Context) {
     }
     private val dbDispatcher = dbExecutor.asCoroutineDispatcher()
 
-    private val scope = CoroutineScope(SupervisorJob())
+    /** Logs background failures instead of letting them crash the app. */
+    private val coroutineExceptionHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.e("SelfTrackEngine", "background task failed", throwable)
+        runCatching { _uiState.update { it.copy(monitoringError = "Internal error; monitoring continues.") } }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + coroutineExceptionHandler)
 
     val db = SelfTrackDatabaseHelper(appContext)
     val prefs = PreferencesStore(appContext)
@@ -701,7 +707,7 @@ class SelfTrackEngine(context: Context) {
         ensureTodayStats(nowWall)
 
         val bat = batteryCollector.readSnapshot(lastBatteryIntent, nowWall)
-        val netTick = networkCollector.sampleSecond()
+        val netTick = networkCollector.sampleSecond() // never throws; falls back safely
         val netPoint = NetworkPoint(
             timestampMs = nowWall,
             wifiRxBytesPerSec = netTick.wifiRxDelta,

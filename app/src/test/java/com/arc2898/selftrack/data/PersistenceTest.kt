@@ -75,6 +75,52 @@ class PersistenceTest {
         assertFalse(dl?.measured ?: true)
     }
 
+    @Test
+    fun networkSamples_writtenByBatchedPersistence_andCsvExport() {
+        val now = System.currentTimeMillis()
+        val batch = PersistBatch(
+            dailyStats = DailyDeviceStats(dayKey = dayKey),
+            sample = SampleWrite(
+                bat = BatteryPoint(timestampMs = now),
+                net = NetworkPoint(timestampMs = now, wifiActive = true, wifiRxBytesPerSec = 100L, wifiTxBytesPerSec = 50L),
+                screenOn = true
+            )
+        )
+        helper.persistBatch(batch)
+
+        val rows = helper.queryRange("network_samples", "ts", 0L, Long.MAX_VALUE)
+        assertEquals(1, rows.size)
+        assertEquals("wifi", rows.first()["transport"])
+        assertEquals("100", rows.first()["wifi_rx_bps"])
+
+        val agg = helper.queryAggregate("network_samples", "wifi_rx_bps", "ts", 0L, Long.MAX_VALUE)
+        assertEquals(100.0, agg["sum"] ?: -1.0, 0.01)
+
+        val csv = helper.exportCsv("network_samples", "ts", 0L, Long.MAX_VALUE)
+        assertTrue(csv.isNotBlank())
+        assertTrue(csv.lines().first().contains("transport"))
+        assertTrue(csv.contains("wifi"))
+
+        helper.clearTable("network_samples")
+        assertEquals(0, helper.queryRange("network_samples", "ts", 0L, Long.MAX_VALUE).size)
+    }
+
+    @Test
+    fun applyRetention_deletesOldRows_acrossHistoryTables() {
+        val now = System.currentTimeMillis()
+        val old = now - 100L * 86_400_000L // 100 days ago
+        helper.persistBatch(
+            PersistBatch(
+                dailyStats = DailyDeviceStats(dayKey = dayKey),
+                sample = SampleWrite(bat = BatteryPoint(timestampMs = old), net = NetworkPoint(timestampMs = old, wifiActive = true), screenOn = true)
+            )
+        )
+        assertEquals(1, helper.queryRange("network_samples", "ts", 0L, Long.MAX_VALUE).size)
+        val removed = helper.applyRetention(30)
+        assertTrue(removed >= 1)
+        assertEquals(0, helper.queryRange("network_samples", "ts", 0L, Long.MAX_VALUE).size)
+    }
+
     @org.junit.After
     fun tearDown() {
         // Leave no connection open: a leaked handle keeps the file alive and

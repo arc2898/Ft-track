@@ -44,7 +44,7 @@ class DatabaseMigrationTest {
         createV1Database()
 
         val helper = SelfTrackDatabaseHelper(context)
-        val db = helper.readableDatabase // triggers onUpgrade(1, 3)
+        val db = helper.readableDatabase // triggers onUpgrade(1, 4)
 
         // The new column exists and legacy rows were backfilled from bat_charging.
         val states = readChargeStates(db)
@@ -61,8 +61,8 @@ class DatabaseMigrationTest {
         // The new index exists.
         assertTrue(indexExists(db, "idx_sessions_start"))
 
-        // Version was bumped to the current schema (v3).
-        assertEquals(3, db.version)
+        // Version was bumped to the current schema (v4).
+        assertEquals(4, db.version)
 
         helper.close()
     }
@@ -95,21 +95,21 @@ class DatabaseMigrationTest {
         helper.readableDatabase
         helper.close()
 
-        // Re-open: user_version is already 3, so onUpgrade must not run (and
+        // Re-open: user_version is already 4, so onUpgrade must not run (and
         // certainly must not fail on an unknown from-version).
         val helper2 = SelfTrackDatabaseHelper(context)
         val db = helper2.readableDatabase
-        assertEquals(3, db.version)
+        assertEquals(4, db.version)
         assertEquals(2, helper2.queryTelemetryHistory(sinceMs = 0L).first.size)
         helper2.close()
     }
 
     @Test
-    fun freshInstall_createsV3SchemaDirectly() {
+    fun freshInstall_createsV4SchemaDirectly() {
         val helper = SelfTrackDatabaseHelper(context)
         val db = helper.readableDatabase // onCreate path
 
-        assertEquals(3, db.version)
+        assertEquals(4, db.version)
         val columns = columnNames(db, "telemetry_samples")
         assertTrue(
             "expected bat_charge_state in $columns",
@@ -117,6 +117,14 @@ class DatabaseMigrationTest {
         )
         assertTrue(indexExists(db, "idx_sessions_start"))
         assertTrue(tableExists(db, "network_lab_tests"))
+        // Data Explorer v4 tables
+        listOf(
+            "network_samples", "network_sessions", "app_usage", "app_network_usage",
+            "device_metrics", "storage_snapshots", "speed_tests", "thermal_events",
+            "alerts", "paired_devices"
+        ).forEach { t -> assertTrue("expected table $t", tableExists(db, t)) }
+        assertTrue(indexExists(db, "idx_network_samples_ts"))
+        assertTrue(indexExists(db, "idx_speed_tests_started"))
         helper.close()
     }
 

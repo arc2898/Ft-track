@@ -479,7 +479,23 @@ class NetworkCollector(private val context: Context) {
         prevMobileTx = mobile?.second ?: TrafficStats.getMobileTxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong() || it < 0L) 0L else it }
     }
 
-    fun sampleSecond(): NetworkTickResult {
+    fun sampleSecond(): NetworkTickResult =
+        runCatching { sampleSecondInternal() }.getOrElse { fallbackTick() }
+
+    private fun fallbackTick(): NetworkTickResult = NetworkTickResult(
+        wifiIdentity = ActiveWifiIdentity(
+            active = false, state = NetworkTransportState.UNKNOWN,
+            ssidKey = "", displayName = "Unknown", bssid = "", linkSpeedMbps = 0, rssiDbm = -127
+        ),
+        simIdentity = ActiveSimIdentity(
+            active = false, state = NetworkTransportState.UNKNOWN,
+            simKey = "", subscriptionId = -1, slotIndex = 0, displayName = "Unknown", carrierName = "", networkTypeLabel = "Unknown"
+        ),
+        wifiRxDelta = 0L, wifiTxDelta = 0L, mobileRxDelta = 0L, mobileTxDelta = 0L,
+        vpnActive = false
+    )
+
+    private fun sampleSecondInternal(): NetworkTickResult {
         val wifiIdentity = resolveActiveWifi()
         val simIdentity = resolveActiveSim()
         val vpnActive = vpnNetworks.isNotEmpty()
@@ -665,13 +681,15 @@ class NetworkCollector(private val context: Context) {
             Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
 
-        val defaultSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val active = SubscriptionManager.getActiveDataSubscriptionId()
-            if (active != SubscriptionManager.INVALID_SUBSCRIPTION_ID) active
-            else SubscriptionManager.getDefaultDataSubscriptionId()
-        } else {
-            SubscriptionManager.getDefaultDataSubscriptionId()
-        }
+        val defaultSubId = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val active = SubscriptionManager.getActiveDataSubscriptionId()
+                if (active != SubscriptionManager.INVALID_SUBSCRIPTION_ID) active
+                else SubscriptionManager.getDefaultDataSubscriptionId()
+            } else {
+                SubscriptionManager.getDefaultDataSubscriptionId()
+            }
+        }.getOrDefault(SubscriptionManager.getDefaultDataSubscriptionId())
 
         var matchedInfo: SubscriptionInfo? = null
         if (hasPhonePerm) {
@@ -722,18 +740,25 @@ class NetworkCollector(private val context: Context) {
      * only claimed where the device exposes it.
      */
     @SuppressLint("MissingPermission")
-    fun resolveSimInventory(): List<ActiveSimIdentity> {
+    fun resolveSimInventory(): List<ActiveSimIdentity> = runCatching {
+        resolveSimInventoryUnsafe()
+    }.getOrDefault(emptyList())
+
+    @SuppressLint("MissingPermission")
+    private fun resolveSimInventoryUnsafe(): List<ActiveSimIdentity> {
         val sm = subscriptionManager ?: return emptyList()
         val hasPhonePerm = ContextCompat.checkSelfPermission(
             context, Manifest.permission.READ_PHONE_STATE
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasPhonePerm) return emptyList()
         val infos = runCatching { sm.activeSubscriptionInfoList }.getOrNull().orEmpty()
-        val activeDataSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            SubscriptionManager.getActiveDataSubscriptionId()
-        } else {
-            SubscriptionManager.getDefaultDataSubscriptionId()
-        }
+        val activeDataSubId = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                SubscriptionManager.getActiveDataSubscriptionId()
+            } else {
+                SubscriptionManager.getDefaultDataSubscriptionId()
+            }
+        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
         return infos.map { info ->
             val carrier = info.carrierName?.toString()?.takeIf { it.isNotBlank() }
                 ?: info.displayName?.toString()?.takeIf { it.isNotBlank() }

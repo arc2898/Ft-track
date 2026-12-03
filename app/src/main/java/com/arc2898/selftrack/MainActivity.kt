@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
@@ -36,6 +37,7 @@ import com.arc2898.selftrack.monitor.SelfTrackEngine
 import com.arc2898.selftrack.service.SelfTrackMonitorService
 import com.arc2898.selftrack.ui.screens.AboutScreen
 import com.arc2898.selftrack.ui.screens.BatteryScreen
+import com.arc2898.selftrack.ui.screens.DataExplorerScreen
 import com.arc2898.selftrack.ui.screens.DeviceScreen
 import com.arc2898.selftrack.ui.screens.NetworkScreen
 import com.arc2898.selftrack.ui.screens.OverviewScreen
@@ -49,6 +51,7 @@ private enum class NavTab(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Rounded.Dashboard),
     BATTERY("Battery", Icons.Rounded.BatteryChargingFull),
     NETWORK("Network", Icons.Rounded.Wifi),
+    DATA("Data", Icons.Rounded.IosShare),
     DEVICE("Device", Icons.Rounded.Devices),
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
@@ -250,6 +253,11 @@ private fun SelfTrackRoot(
                 onOpenUsageAccess = openUsageAccess,
                 onStartNetworkLab = { kind, server, durationMs -> engine.startNetworkLabTest(kind, server, durationMs) },
                 onStopNetworkLab = { engine.stopNetworkLabTest() }
+            )
+
+            NavTab.DATA -> DataExplorerScreen(
+                engine = engine,
+                contentPadding = innerPadding
             )
 
             NavTab.DEVICE -> DeviceScreen(

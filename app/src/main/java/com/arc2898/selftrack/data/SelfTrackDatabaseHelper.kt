@@ -211,6 +211,149 @@ class SelfTrackDatabaseHelper(context: Context) :
             )
             """.trimIndent()
         )
+        createDataExplorerTables(db)
+    }
+
+    /** Structured Data Explorer tables. All additive; no destructive migration. */
+    private fun createDataExplorerTables(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS network_samples (
+                ts INTEGER PRIMARY KEY,
+                transport TEXT NOT NULL,
+                wifi_active INTEGER NOT NULL DEFAULT 0,
+                mobile_active INTEGER NOT NULL DEFAULT 0,
+                ethernet_active INTEGER NOT NULL DEFAULT 0,
+                usb_tethering_active INTEGER NOT NULL DEFAULT 0,
+                vpn_active INTEGER NOT NULL DEFAULT 0,
+                wifi_rx_bps INTEGER NOT NULL DEFAULT 0,
+                wifi_tx_bps INTEGER NOT NULL DEFAULT 0,
+                mobile_rx_bps INTEGER NOT NULL DEFAULT 0,
+                mobile_tx_bps INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_network_samples_ts ON network_samples(ts)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS network_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                transport TEXT NOT NULL,
+                network_key TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                start_ts INTEGER NOT NULL,
+                end_ts INTEGER,
+                upstream TEXT
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_network_sessions_start ON network_sessions(start_ts)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_network_sessions_transport ON network_sessions(transport)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS app_usage (
+                day_key TEXT NOT NULL,
+                package_name TEXT NOT NULL,
+                app_name TEXT NOT NULL,
+                foreground_ms INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day_key, package_name)
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_app_usage_day ON app_usage(day_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_app_usage_pkg ON app_usage(package_name)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS app_network_usage (
+                day_key TEXT NOT NULL,
+                package_name TEXT NOT NULL,
+                app_name TEXT NOT NULL,
+                wifi_bytes INTEGER NOT NULL DEFAULT 0,
+                mobile_bytes INTEGER NOT NULL DEFAULT 0,
+                wifi_foreground_bytes INTEGER NOT NULL DEFAULT 0,
+                wifi_background_bytes INTEGER NOT NULL DEFAULT 0,
+                mobile_foreground_bytes INTEGER NOT NULL DEFAULT 0,
+                mobile_background_bytes INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (day_key, package_name)
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_app_net_day ON app_network_usage(day_key)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_app_net_pkg ON app_network_usage(package_name)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS device_metrics (
+                ts INTEGER PRIMARY KEY,
+                cpu_used_pct REAL NOT NULL DEFAULT -1,
+                ram_used_mb INTEGER NOT NULL DEFAULT 0,
+                ram_total_mb INTEGER NOT NULL DEFAULT 0,
+                battery_level INTEGER NOT NULL DEFAULT -1,
+                battery_temp_c REAL NOT NULL DEFAULT 0,
+                charging INTEGER NOT NULL DEFAULT 0,
+                thermal_status TEXT,
+                screen_on INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_device_metrics_ts ON device_metrics(ts)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS storage_snapshots (
+                ts INTEGER PRIMARY KEY,
+                total_bytes INTEGER NOT NULL,
+                used_bytes INTEGER NOT NULL,
+                free_bytes INTEGER NOT NULL
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_storage_snapshots_ts ON storage_snapshots(ts)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS speed_tests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                server TEXT NOT NULL,
+                started_at_ms INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                tx_mbps REAL NOT NULL,
+                rx_mbps REAL NOT NULL,
+                ping_ms REAL NOT NULL,
+                jitter_ms REAL NOT NULL,
+                packet_loss_pct REAL NOT NULL,
+                signal_strength_dbm INTEGER NOT NULL,
+                network_type TEXT NOT NULL,
+                estimated_data_bytes INTEGER NOT NULL,
+                measured INTEGER NOT NULL DEFAULT 1
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_speed_tests_started ON speed_tests(started_at_ms)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_speed_tests_kind ON speed_tests(kind)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS thermal_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                source TEXT
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_thermal_events_ts ON thermal_events(ts)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts INTEGER NOT NULL,
+                severity TEXT NOT NULL,
+                title TEXT NOT NULL,
+                body TEXT,
+                category TEXT,
+                acknowledged INTEGER NOT NULL DEFAULT 0
+            )
+        """.trimIndent())
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(ts)")
+
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS paired_devices (
+                device_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                paired_at_ms INTEGER NOT NULL,
+                last_seen_ms INTEGER,
+                transport TEXT
+            )
+        """.trimIndent())
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -264,6 +407,26 @@ class SelfTrackDatabaseHelper(context: Context) :
                         )
                         """.trimIndent()
                     )
+                }
+                // v3 -> v4: Data Explorer redesign; purely additive, existing data preserved.
+                3 -> {
+                    createDataExplorerTables(db)
+                    // Migrate any existing lab history into speed_tests, keeping
+                    // network_lab_tests in place for safety (no data loss).
+                    runCatching {
+                        db.execSQL(
+                            """
+                            INSERT INTO speed_tests (kind, server, started_at_ms, duration_ms, tx_mbps, rx_mbps,
+                                ping_ms, jitter_ms, packet_loss_pct, signal_strength_dbm, network_type,
+                                estimated_data_bytes, measured)
+                            SELECT kind, server, started_at_ms, duration_ms, tx_mbps, rx_mbps,
+                                ping_ms, jitter_ms, packet_loss_pct, signal_strength_dbm, network_type,
+                                estimated_data_bytes, measured
+                            FROM network_lab_tests
+                            WHERE NOT EXISTS (SELECT 1 FROM speed_tests WHERE started_at_ms = network_lab_tests.started_at_ms)
+                            """.trimIndent()
+                        )
+                    }
                 }
                 else -> error("No migration path from DB version $version to $newVersion")
             }
@@ -320,12 +483,43 @@ class SelfTrackDatabaseHelper(context: Context) :
                     sampleValues(it.bat, it.net, it.screenOn),
                     SQLiteDatabase.CONFLICT_REPLACE
                 )
+                db.insertWithOnConflict(
+                    "network_samples",
+                    null,
+                    networkSampleValues(it.net),
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
                 pruneOldSamples(db)
             }
             db.setTransactionSuccessful()
             return sessionIds
         } finally {
             db.endTransaction()
+        }
+    }
+
+    /** Structured per-second network row for the `network_samples` history table. */
+    private fun networkSampleValues(net: NetworkPoint): ContentValues {
+        val transport = when {
+            net.wifiActive -> "wifi"
+            net.ethernetActive -> "ethernet"
+            net.usbTetheringActive -> "usb"
+            net.mobileActive -> "mobile"
+            net.vpnActive -> "vpn"
+            else -> "unknown"
+        }
+        return ContentValues().apply {
+            put("ts", net.timestampMs)
+            put("transport", transport)
+            put("wifi_active", if (net.wifiActive) 1 else 0)
+            put("mobile_active", if (net.mobileActive) 1 else 0)
+            put("ethernet_active", if (net.ethernetActive) 1 else 0)
+            put("usb_tethering_active", if (net.usbTetheringActive) 1 else 0)
+            put("vpn_active", if (net.vpnActive) 1 else 0)
+            put("wifi_rx_bps", net.wifiRxBytesPerSec)
+            put("wifi_tx_bps", net.wifiTxBytesPerSec)
+            put("mobile_rx_bps", net.mobileRxBytesPerSec)
+            put("mobile_tx_bps", net.mobileTxBytesPerSec)
         }
     }
 
@@ -738,7 +932,7 @@ class SelfTrackDatabaseHelper(context: Context) :
     @Synchronized
     fun saveNetworkLabResult(result: NetworkLabResult) {
         writableDatabase.insert(
-            "network_lab_tests",
+            "speed_tests",
             null,
             ContentValues().apply {
                 put("kind", result.kind.name)
@@ -764,7 +958,7 @@ class SelfTrackDatabaseHelper(context: Context) :
         val sql = """
             SELECT id, kind, server, started_at_ms, duration_ms, tx_mbps, rx_mbps, ping_ms, jitter_ms,
                    packet_loss_pct, signal_strength_dbm, network_type, estimated_data_bytes, measured
-            FROM network_lab_tests
+            FROM speed_tests
             ORDER BY started_at_ms DESC
             LIMIT ?
         """.trimIndent()
@@ -855,6 +1049,18 @@ class SelfTrackDatabaseHelper(context: Context) :
         db.delete("wifi_daily_usage", null, null)
         db.delete("sim_daily_usage", null, null)
         db.delete("device_daily_usage", null, null)
+        // Data Explorer history tables
+        db.delete("network_samples", null, null)
+        db.delete("network_sessions", null, null)
+        db.delete("app_usage", null, null)
+        db.delete("app_network_usage", null, null)
+        db.delete("device_metrics", null, null)
+        db.delete("storage_snapshots", null, null)
+        db.delete("speed_tests", null, null)
+        db.delete("thermal_events", null, null)
+        db.delete("alerts", null, null)
+        db.delete("paired_devices", null, null)
+        db.delete("network_lab_tests", null, null)
     }
 
     companion object {
@@ -864,8 +1070,110 @@ class SelfTrackDatabaseHelper(context: Context) :
          * v1: original schema. v2: adds `bat_charge_state` to
          * `telemetry_samples` and `idx_sessions_start` to `battery_sessions`.
          * v3: adds `network_lab_tests` for user-initiated network laboratory
-         * history. Any change here needs a matching `when` branch in [onUpgrade].
+         * history. v4: Data Explorer redesign — adds structured
+         * `network_samples`, `network_sessions`, `app_usage`,
+         * `app_network_usage`, `device_metrics`, `storage_snapshots`,
+         * `speed_tests`, `thermal_events`, `alerts`, `paired_devices`, with
+         * indexes; existing tables and user data are preserved. Any change
+         * here needs a matching `when` branch in [onUpgrade].
          */
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
     }
+
+    // ============================= Data Explorer =============================
+
+    /** Tables that may be queried/cleared/exported by the Data Explorer. */
+    private val dataExplorerTables = setOf(
+        "network_samples", "network_sessions", "app_usage", "app_network_usage",
+        "device_metrics", "storage_snapshots", "speed_tests", "thermal_events",
+        "alerts", "paired_devices", "telemetry_samples", "network_lab_tests",
+        "wifi_daily_usage", "sim_daily_usage", "device_daily_usage", "battery_sessions"
+    )
+
+    /**
+     * Retention policy for every history table. Keeps `maxAgeDays` of history;
+     * safe (no-op) for tables that don't match. Returns number of rows deleted.
+     */
+    @Synchronized
+    fun applyRetention(maxAgeDays: Int): Int {
+        if (maxAgeDays < 0) return 0
+        val db = writableDatabase
+        val cutoffMs = System.currentTimeMillis() - maxAgeDays.toLong() * 86_400_000L
+        val cutoffDay = Formatters.dayKey(cutoffMs)
+        var deleted = 0
+        // time-series (ms) tables
+        listOf(
+            "telemetry_samples" to "ts", "network_samples" to "ts",
+            "device_metrics" to "ts", "storage_snapshots" to "ts",
+            "thermal_events" to "ts", "alerts" to "ts"
+        ).forEach { (t, c) -> deleted += db.delete(t, "$c < ?", arrayOf(cutoffMs.toString())) }
+        // day-keyed tables
+        listOf("wifi_daily_usage", "sim_daily_usage", "device_daily_usage", "app_usage", "app_network_usage")
+            .forEach { t -> deleted += db.delete(t, "day_key < ?", arrayOf(cutoffDay)) }
+        deleted += db.delete("speed_tests", "started_at_ms < ?", arrayOf(cutoffMs.toString()))
+        deleted += db.delete("network_lab_tests", "started_at_ms < ?", arrayOf(cutoffMs.toString()))
+        deleted += db.delete("network_sessions", "start_ts < ? AND end_ts IS NOT NULL", arrayOf(cutoffMs.toString()))
+        return deleted
+    }
+
+    /** Clears one history table (data deletion). */
+    @Synchronized
+    fun clearTable(table: String) {
+        require(table in dataExplorerTables) { "unknown table $table" }
+        writableDatabase.delete(table, null, null)
+    }
+
+    /** Generic inclusive range query over a whitelisted time column. */
+    @Synchronized
+    fun queryRange(table: String, tsColumn: String, fromMs: Long, toMs: Long, limit: Int = 100_000): List<Map<String, String>> {
+        require(table in dataExplorerTables) { "unknown table $table" }
+        val safeTs = tsColumn.takeIf { it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) } ?: "ts"
+        val rows = mutableListOf<Map<String, String>>()
+        // day-keyed tables compare yyyy-MM-dd strings, not epoch ms
+        val (fromArg, toArg) = if (safeTs == "day_key") {
+            Formatters.dayKey(fromMs) to Formatters.dayKey(toMs)
+        } else {
+            fromMs.toString() to toMs.toString()
+        }
+        val sql = "SELECT * FROM $table WHERE $safeTs >= ? AND $safeTs <= ? ORDER BY $safeTs ASC LIMIT ?"
+        readableDatabase.rawQuery(sql, arrayOf(fromArg, toArg, limit.toString())).use { c ->
+            val cols = c.columnNames
+            while (c.moveToNext()) {
+                val row = LinkedHashMap<String, String>()
+                cols.forEachIndexed { i, name -> row[name] = if (c.isNull(i)) "" else c.getString(i) }
+                rows += row
+            }
+        }
+        return rows
+    }
+
+    /** Cheap aggregation: count + sums for a numeric column over a range. */
+    @Synchronized
+    fun queryAggregate(table: String, numericColumn: String, tsColumn: String, fromMs: Long, toMs: Long): Map<String, Double> {
+        require(table in dataExplorerTables) { "unknown table $table" }
+        val safeNum = numericColumn.takeIf { it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) } ?: return emptyMap()
+        val safeTs = tsColumn.takeIf { it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) } ?: "ts"
+        val sql = "SELECT COUNT(*), COALESCE(SUM($safeNum),0), COALESCE(MIN($safeNum),0), COALESCE(MAX($safeNum),0), COALESCE(AVG($safeNum),0) FROM $table WHERE $safeTs >= ? AND $safeTs <= ?"
+        return readableDatabase.rawQuery(sql, arrayOf(fromMs.toString(), toMs.toString())).use { c ->
+            if (c.moveToFirst()) mapOf(
+                "count" to c.getDouble(0), "sum" to c.getDouble(1),
+                "min" to c.getDouble(2), "max" to c.getDouble(3), "avg" to c.getDouble(4)
+            ) else emptyMap()
+        }
+    }
+
+    /** Renders a whitelisted table's range as CSV text. */
+    @Synchronized
+    fun exportCsv(table: String, tsColumn: String, fromMs: Long, toMs: Long, limit: Int = 100_000): String {
+        val rows = queryRange(table, tsColumn, fromMs, toMs, limit)
+        if (rows.isEmpty()) return ""
+        val cols = rows.first().keys.toList()
+        val sb = StringBuilder()
+        sb.append(cols.joinToString(",") { csvEscape(it) }).append('\n')
+        rows.forEach { r -> sb.append(cols.joinToString(",") { csvEscape(r[it] ?: "") }).append('\n') }
+        return sb.toString()
+    }
+
+    private fun csvEscape(v: String): String =
+        if (v.contains(",") || v.contains("\u0022") || v.contains("\n")) "\u0022" + v.replace("\u0022", "\u0022\u0022") + "\u0022" else v
 }
