@@ -247,7 +247,9 @@ private fun SelfTrackRoot(
                 onRequestLocation = requestLocationAndPhone,
                 onRequestPhoneState = requestLocationAndPhone,
                 onOpenLocationSettings = openLocationSettings,
-                onOpenUsageAccess = openUsageAccess
+                onOpenUsageAccess = openUsageAccess,
+                onStartNetworkLab = { kind, server, durationMs -> engine.startNetworkLabTest(kind, server, durationMs) },
+                onStopNetworkLab = { engine.stopNetworkLabTest() }
             )
 
             NavTab.DEVICE -> DeviceScreen(

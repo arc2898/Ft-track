@@ -48,6 +48,33 @@ class PersistenceTest {
         helper = SelfTrackDatabaseHelper(context)
     }
 
+    @Test
+    fun networkLabResult_roundTrips_includingMeasuredFlag() {
+        val result = com.arc2898.selftrack.model.NetworkLabResult(
+            kind = com.arc2898.selftrack.model.NetworkLabTestKind.PING,
+            server = "cloudflare.com",
+            startedAtMs = 1_700_000_000_000L,
+            durationMs = 10_000L,
+            pingMs = 12.5f,
+            jitterMs = 1.2f,
+            packetLossPct = 0f,
+            networkType = "Wi-Fi",
+            estimatedDataBytes = 0L,
+            measured = true
+        )
+        helper.saveNetworkLabResult(result)
+        helper.saveNetworkLabResult(result.copy(kind = com.arc2898.selftrack.model.NetworkLabTestKind.DOWNLOAD, measured = false))
+
+        val history = helper.getNetworkLabResults()
+        assertTrue(history.isNotEmpty())
+        val ping = history.firstOrNull { it.kind == com.arc2898.selftrack.model.NetworkLabTestKind.PING }
+        val dl = history.firstOrNull { it.kind == com.arc2898.selftrack.model.NetworkLabTestKind.DOWNLOAD }
+        assertEquals(12.5f, ping?.pingMs ?: 0f, 0.01f)
+        assertEquals("cloudflare.com", ping?.server)
+        assertTrue(ping?.measured ?: false)
+        assertFalse(dl?.measured ?: true)
+    }
+
     @org.junit.After
     fun tearDown() {
         // Leave no connection open: a leaked handle keeps the file alive and

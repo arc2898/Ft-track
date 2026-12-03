@@ -191,6 +191,21 @@ enum class NetworkTransportState(val label: String) {
     UNKNOWN("Unknown")
 }
 
+/** Kind of network laboratory measurement. */
+enum class NetworkLabTestKind(val label: String) {
+    DOWNLOAD("Download"),
+    UPLOAD("Upload"),
+    PING("Ping"),
+    JITTER("Jitter"),
+    PACKET_LOSS("Packet Loss"),
+    SIGNAL("Signal");
+
+    companion object {
+        fun fromToken(token: String?): NetworkLabTestKind? =
+            entries.firstOrNull { it.name.equals(token, ignoreCase = true) }
+    }
+}
+
 data class NetworkPoint(
     val timestampMs: Long = System.currentTimeMillis(),
     val wifiRxBytesPerSec: Long = 0L,
@@ -206,11 +221,43 @@ data class NetworkPoint(
     val mobileNetworkType: String = "Offline",
     val vpnActive: Boolean = false,
     val wifiState: NetworkTransportState = NetworkTransportState.DISCONNECTED,
-    val mobileState: NetworkTransportState = NetworkTransportState.DISCONNECTED
+    val mobileState: NetworkTransportState = NetworkTransportState.DISCONNECTED,
+    /** Ethernet transport currently connected. */
+    val ethernetActive: Boolean = false,
+    /** USB tethering transport currently active. */
+    val usbTetheringActive: Boolean = false,
+    /** Hotspot/tethering state; UNKNOWN when the platform can't report it. */
+    val hotspotState: NetworkTransportState = NetworkTransportState.UNKNOWN
 ) {
     val wifiTotalBytesPerSec: Long get() = wifiRxBytesPerSec + wifiTxBytesPerSec
     val mobileTotalBytesPerSec: Long get() = mobileRxBytesPerSec + mobileTxBytesPerSec
     val combinedBytesPerSec: Long get() = wifiTotalBytesPerSec + mobileTotalBytesPerSec
+}
+
+/**
+ * One recorded network laboratory test. Results are kept locally so users can
+ * compare network conditions over time; nothing is uploaded.
+ */
+data class NetworkLabResult(
+    val id: Long = 0L,
+    val kind: NetworkLabTestKind = NetworkLabTestKind.DOWNLOAD,
+    val server: String = "",
+    val startedAtMs: Long = System.currentTimeMillis(),
+    val durationMs: Long = 0L,
+    val txMbps: Float = 0f,
+    val rxMbps: Float = 0f,
+    val pingMs: Float = 0f,
+    val jitterMs: Float = 0f,
+    val packetLossPct: Float = 0f,
+    val signalStrengthDbm: Int = -127,
+    val networkType: String = "Unknown",
+    val estimatedDataBytes: Long = 0L,
+    /** False when the measurement itself was unsupported/not possible (e.g. no `ping` on the device, no network). */
+    val measured: Boolean = true
+) {
+    /** Estimated transfer size implied by the measured rate and the test window. */
+    fun estimateDataBytes(rxMbps: Float, txMbps: Float, durationMs: Long): Long =
+        (((rxMbps + txMbps) * 1_000_000f / 8f) * durationMs / 1000f).toLong()
 }
 
 data class WifiNetworkUsage(
@@ -251,7 +298,12 @@ data class AppUsageItem(
     val appName: String,
     val foregroundTimeMs: Long,
     val wifiBytes: Long,
-    val mobileBytes: Long
+    val mobileBytes: Long,
+    /** Per-app foreground/background split where NetworkStatsManager exposes it. */
+    val wifiForegroundBytes: Long = 0L,
+    val wifiBackgroundBytes: Long = 0L,
+    val mobileForegroundBytes: Long = 0L,
+    val mobileBackgroundBytes: Long = 0L
 ) {
     val totalNetworkBytes: Long get() = wifiBytes + mobileBytes
 }
@@ -338,6 +390,15 @@ data class TelemetryUiState(
     val selectedNetworkTimeRange: TimeRange = TimeRange.LIVE_1S,
     val selectedNetworkBreakdownRange: NetworkRange = NetworkRange.TODAY,
     val optimizerSummaryMessage: String? = null,
+
+    /** Most recent user-initiated network laboratory result. */
+    val networkLabLastResult: NetworkLabResult? = null,
+
+    /** Most recent network laboratory results, most recent first. */
+    val networkLabResults: List<NetworkLabResult> = emptyList(),
+
+    /** True while a user-initiated network laboratory test is currently running. */
+    val networkLabRunning: Boolean = false,
 
     /**
      * Set when the foreground service could not be started. Monitoring must never be

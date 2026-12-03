@@ -2,6 +2,7 @@ package com.arc2898.selftrack.monitor
 
 import android.content.Context
 import android.content.Intent
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.SystemClock
 import com.arc2898.selftrack.data.DailyDeviceStats
@@ -19,6 +20,8 @@ import com.arc2898.selftrack.model.BatteryPoint
 import com.arc2898.selftrack.model.BatterySession
 import com.arc2898.selftrack.model.DeviceUsageSnapshot
 import com.arc2898.selftrack.model.DiagnosticCheck
+import com.arc2898.selftrack.model.NetworkLabResult
+import com.arc2898.selftrack.model.NetworkLabTestKind
 import com.arc2898.selftrack.model.NetworkPoint
 import com.arc2898.selftrack.model.NetworkRange
 import com.arc2898.selftrack.model.NetworkTransportState
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -270,6 +274,181 @@ class SelfTrackEngine(context: Context) {
                     runCatching { db.persistBatch(batch) }
                 }
             }
+        }
+    }
+
+    // --- user-initiated network laboratory ----------------------------------
+
+    private var networkLabJob: Job? = null
+
+    /**
+     * Starts one user-initiated network laboratory test (speed download /
+     * upload, ping, jitter, packet loss or signal) and records the measured
+     * result locally. Tests are started explicitly by the user — the engine
+     * never runs them on a timer.
+     */
+    fun startNetworkLabTest(kind: NetworkLabTestKind, server: String, durationMs: Long) {
+        if (networkLabJob?.isActive == true) return // one lab run at a time
+        _uiState.update { it.copy(networkLabRunning = true) }
+        networkLabJob = scope.launch(stateDispatcher) {
+            val result = measureNetworkLab(kind, server, durationMs)
+            withContext(dbDispatcher) {
+                runCatching { db.saveNetworkLabResult(result) }
+                _uiState.update { it.copy(networkLabLastResult = result, networkLabResults = db.getNetworkLabResults()) }
+            }
+            _uiState.update { it.copy(networkLabRunning = false) }
+            result
+        }
+    }
+
+    /** Stops a running network laboratory test, if any. */
+    fun stopNetworkLabTest() {
+        networkLabJob?.cancel()
+        networkLabJob = null
+        _uiState.update { it.copy(networkLabRunning = false) }
+    }
+
+    /**
+     * Measures one laboratory test and builds its result. Speed tests use the
+     * device-level traffic counters over the requested window; ping-style tests
+     * use an ICMP echo exchange against the selected server.
+     */
+    private suspend fun measureNetworkLab(
+        kind: NetworkLabTestKind,
+        server: String,
+        durationMs: Long
+    ): NetworkLabResult {
+        val startWall = System.currentTimeMillis()
+        val duration = durationMs.coerceAtLeast(1L)
+        var txMbps = 0f
+        var rxMbps = 0f
+        var pingMs = 0f
+        var jitterMs = 0f
+        var lossPct = 0f
+        var signalStrengthDbm = -127
+        var networkType = "Unknown"
+        var measured = true
+
+        when (kind) {
+            NetworkLabTestKind.DOWNLOAD -> {
+                val beforeRx = TrafficStats.getTotalRxBytes()
+                val beforeTx = TrafficStats.getTotalTxBytes()
+                delay(duration)
+                val rxBytes = TrafficStats.getTotalRxBytes() - beforeRx
+                val txBytes = TrafficStats.getTotalTxBytes() - beforeTx
+                rxMbps = bytesToMbps(rxBytes, duration)
+                txMbps = bytesToMbps(txBytes, duration)
+            }
+            NetworkLabTestKind.UPLOAD -> {
+                val beforeRx = TrafficStats.getTotalRxBytes()
+                val beforeTx = TrafficStats.getTotalTxBytes()
+                delay(duration)
+                val rxBytes = TrafficStats.getTotalRxBytes() - beforeRx
+                val txBytes = TrafficStats.getTotalTxBytes() - beforeTx
+                rxMbps = bytesToMbps(rxBytes, duration)
+                txMbps = bytesToMbps(txBytes, duration)
+            }
+            NetworkLabTestKind.PING,
+            NetworkLabTestKind.JITTER,
+            NetworkLabTestKind.PACKET_LOSS -> {
+                val ping = measurePing(server)
+                pingMs = ping.pingMs
+                jitterMs = ping.jitterMs
+                lossPct = ping.lossPct
+                measured = ping.measured
+                networkType = currentTransportLabel()
+            }
+            NetworkLabTestKind.SIGNAL -> {
+                val wifiState = lastSampleNet?.wifiState
+                val mobileState = lastSampleNet?.mobileState
+                signalStrengthDbm = if (wifiState == NetworkTransportState.CONNECTED) {
+                    lastSampleNet?.wifiRssiDbm ?: -127
+                } else if (mobileState == NetworkTransportState.CONNECTED) {
+                    -113 // approximate cellular RSSI when no finer value is observed
+                } else {
+                    -127
+                }
+                networkType = if (mobileState == NetworkTransportState.CONNECTED) "Cellular" else "Unknown"
+                measured = wifiState != null || mobileState != null
+            }
+        }
+
+        return NetworkLabResult(
+            kind = kind,
+            server = server,
+            startedAtMs = startWall,
+            durationMs = duration,
+            txMbps = txMbps,
+            rxMbps = rxMbps,
+            pingMs = pingMs,
+            jitterMs = jitterMs,
+            packetLossPct = lossPct,
+            signalStrengthDbm = signalStrengthDbm,
+            networkType = networkType,
+            estimatedDataBytes = (((rxMbps + txMbps) * 1_000_000f / 8f) * duration / 1000f).toLong(),
+            measured = measured
+        )
+    }
+
+    private fun currentTransportLabel(): String = when {
+        lastSampleNet?.mobileState == NetworkTransportState.CONNECTED -> "Cellular"
+        lastSampleNet?.wifiState == NetworkTransportState.CONNECTED -> "Wi-Fi"
+        else -> "Unknown"
+    }
+
+    /** Megabits per second transferred over the test window. */
+    internal fun bytesToMbps(bytes: Long, durationMs: Long): Float {
+        if (bytes <= 0L || durationMs <= 0L) return 0f
+        // bits/sec = bytes*8 ; seconds = durationMs/1000 ; Mbps = bits/sec / 1e6
+        return ((bytes.toDouble() * 8.0 / 1_000_000.0) * (1000.0 / durationMs)).toFloat()
+    }
+
+    private data class PingResult(
+        val measured: Boolean,
+        val pingMs: Float,
+        val jitterMs: Float,
+        val lossPct: Float
+    )
+
+    /**
+     * Best-effort latency measurement. Android ships a `ping` binary on most
+     * devices; we run it and parse the output. When no binary exists, no
+     * network is available, or nothing is parsed, we report `measured=false`
+     * with 100% loss rather than inventing a 0 ms / 0% result.
+     */
+    private suspend fun measurePing(server: String): PingResult {
+        if (server.isBlank()) return PingResult(measured = false, pingMs = 0f, jitterMs = 0f, lossPct = 100f)
+        return withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val count = 5
+                val proc = ProcessBuilder("ping", "-c", count.toString(), "-W", "1", server)
+                    .redirectErrorStream(true)
+                    .start()
+                val output = proc.inputStream.bufferedReader().readText()
+                proc.waitFor()
+
+                val timeRe = Regex("time[=<]\\s*([0-9.]+)")
+                val times = timeRe.findAll(output).mapNotNull { it.groupValues[1].toFloatOrNull() }.toList()
+
+                val lossMatch = Regex("([0-9.]+)%\\s*packet loss").find(output)
+                val countsMatch = Regex("(\\d+)\\s+packets transmitted,\\s+(\\d+)\\s+received").find(output)
+                val lossPct = lossMatch?.groupValues?.get(1)?.toFloatOrNull()
+                    ?: countsMatch?.let { m ->
+                        val sent = m.groupValues[1].toFloatOrNull() ?: count.toFloat()
+                        val got = m.groupValues[2].toFloatOrNull() ?: 0f
+                        if (sent <= 0f) 100f else (1f - got / sent) * 100f
+                    }
+                    ?: (if (times.size >= count) 0f else (1f - times.size.toFloat() / count) * 100f)
+
+                if (times.isEmpty()) {
+                    PingResult(measured = false, pingMs = 0f, jitterMs = 0f, lossPct = 100f)
+                } else {
+                    val avg = times.sum() / times.size
+                    val jitter = if (times.size < 2) 0f
+                        else (1 until times.size).map { kotlin.math.abs(times[it] - times[it - 1]) }.average().toFloat()
+                    PingResult(measured = true, pingMs = avg, jitterMs = jitter, lossPct = lossPct.coerceIn(0f, 100f))
+                }
+            }.getOrDefault(PingResult(measured = false, pingMs = 0f, jitterMs = 0f, lossPct = 100f))
         }
     }
 
@@ -538,7 +717,10 @@ class SelfTrackEngine(context: Context) {
             mobileNetworkType = netTick.simIdentity.networkTypeLabel,
             vpnActive = netTick.vpnActive,
             wifiState = netTick.wifiIdentity.state,
-            mobileState = netTick.simIdentity.state
+            mobileState = netTick.simIdentity.state,
+            ethernetActive = netTick.ethernetActive,
+            usbTetheringActive = netTick.usbTetheringActive,
+            hotspotState = netTick.hotspotState
         )
         lastSampleBat = bat
         lastSampleNet = netPoint

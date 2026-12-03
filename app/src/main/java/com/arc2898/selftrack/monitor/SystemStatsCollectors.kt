@@ -260,7 +260,17 @@ data class NetworkTickResult(
     val wifiTxDelta: Long,
     val mobileRxDelta: Long,
     val mobileTxDelta: Long,
-    val vpnActive: Boolean
+    val vpnActive: Boolean,
+    val ethernetActive: Boolean = false,
+    val usbTetheringActive: Boolean = false,
+    /**
+     * Hotspot/tethering can't be reliably detected or measured from an
+     * unprivileged app on supported Android versions; reported as UNKNOWN
+     * rather than invented. No per-device totals are claimed.
+     */
+    val hotspotState: NetworkTransportState = NetworkTransportState.UNKNOWN,
+    /** SIM inventory where permitted; `active=true` marks the active-data SIM. */
+    val simInventory: List<ActiveSimIdentity> = emptyList()
 )
 
 class NetworkCollector(private val context: Context) {
@@ -276,6 +286,8 @@ class NetworkCollector(private val context: Context) {
     private val wifiNetworks = ConcurrentHashMap<Network, Boolean>()
     private val cellularNetworks = ConcurrentHashMap<Network, Boolean>()
     private val vpnNetworks = ConcurrentHashMap<Network, Boolean>()
+    private val ethernetNetworks = ConcurrentHashMap<Network, Boolean>()
+    private val usbTetheringNetworks = ConcurrentHashMap<Network, Boolean>()
 
     /** App-level network statistics (per-app / per-SIM). May be null on builds without the service. */
     private val networkStatsManager =
@@ -300,10 +312,31 @@ class NetworkCollector(private val context: Context) {
     @Volatile
     private var vpnCallbackRegistered = false
 
-    private var prevTotalRx = -1L
-    private var prevTotalTx = -1L
-    private var prevMobileRx = -1L
-    private var prevMobileTx = -1L
+    @Volatile
+    private var ethernetCallbackRegistered = false
+
+    @Volatile
+    private var usbCallbackRegistered = false
+
+    // Per-interface baselines for ACTUAL transport counters (not total-minus-mobile).
+    @Volatile private var prevWifiRx = -1L
+    @Volatile private var prevWifiTx = -1L
+    @Volatile private var prevMobileRx = -1L
+    @Volatile private var prevMobileTx = -1L
+    @Volatile private var prevWifiIface: String? = null
+    @Volatile private var prevMobileIface: String? = null
+
+    private val ethernetCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { ethernetNetworks[network] = true }
+        override fun onLost(network: Network) { ethernetNetworks.remove(network) }
+        override fun onUnavailable() {}
+    }
+
+    private val usbCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { usbTetheringNetworks[network] = true }
+        override fun onLost(network: Network) { usbTetheringNetworks.remove(network) }
+        override fun onUnavailable() {}
+    }
 
     private val wifiCallback: ConnectivityManager.NetworkCallback =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -366,7 +399,8 @@ class NetworkCollector(private val context: Context) {
     }
 
     fun start() {
-        if (wifiCallbackRegistered || cellularCallbackRegistered || vpnCallbackRegistered) return
+        if (wifiCallbackRegistered || cellularCallbackRegistered || vpnCallbackRegistered ||
+            ethernetCallbackRegistered || usbCallbackRegistered) return
         val cm = connectivityManager ?: return
 
         // Registered one by one and recorded individually: if the second or
@@ -394,6 +428,20 @@ class NetworkCollector(private val context: Context) {
             cm.registerNetworkCallback(vpnReq, vpnCallback)
         }.isSuccess
 
+        ethernetCallbackRegistered = runCatching {
+            val ethReq = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .build()
+            cm.registerNetworkCallback(ethReq, ethernetCallback)
+        }.isSuccess
+
+        usbCallbackRegistered = runCatching {
+            val usbReq = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_USB)
+                .build()
+            cm.registerNetworkCallback(usbReq, usbCallback)
+        }.isSuccess
+
         seedBaselines()
     }
 
@@ -406,65 +454,81 @@ class NetworkCollector(private val context: Context) {
             if (wifiCallbackRegistered) runCatching { cm.unregisterNetworkCallback(wifiCallback) }
             if (cellularCallbackRegistered) runCatching { cm.unregisterNetworkCallback(cellularCallback) }
             if (vpnCallbackRegistered) runCatching { cm.unregisterNetworkCallback(vpnCallback) }
+            if (ethernetCallbackRegistered) runCatching { cm.unregisterNetworkCallback(ethernetCallback) }
+            if (usbCallbackRegistered) runCatching { cm.unregisterNetworkCallback(usbCallback) }
         }
         wifiCallbackRegistered = false
         cellularCallbackRegistered = false
         vpnCallbackRegistered = false
+        ethernetCallbackRegistered = false
+        usbCallbackRegistered = false
         wifiNetworks.clear()
         cellularNetworks.clear()
         vpnNetworks.clear()
+        ethernetNetworks.clear()
+        usbTetheringNetworks.clear()
         latestCallbackWifiInfo = null
     }
 
     private fun seedBaselines() {
-        prevTotalRx = TrafficStats.getTotalRxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong()) 0L else it }
-        prevTotalTx = TrafficStats.getTotalTxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong()) 0L else it }
-        prevMobileRx = TrafficStats.getMobileRxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong()) 0L else it }
-        prevMobileTx = TrafficStats.getMobileTxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong()) 0L else it }
+        val wifi = readIfaceCounters(interfaceForTransport(NetworkCapabilities.TRANSPORT_WIFI))
+        prevWifiRx = wifi?.first ?: 0L
+        prevWifiTx = wifi?.second ?: 0L
+        val mobile = readIfaceCounters(interfaceForTransport(NetworkCapabilities.TRANSPORT_CELLULAR))
+        prevMobileRx = mobile?.first ?: TrafficStats.getMobileRxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong() || it < 0L) 0L else it }
+        prevMobileTx = mobile?.second ?: TrafficStats.getMobileTxBytes().let { if (it == TrafficStats.UNSUPPORTED.toLong() || it < 0L) 0L else it }
     }
 
     fun sampleSecond(): NetworkTickResult {
         val wifiIdentity = resolveActiveWifi()
         val simIdentity = resolveActiveSim()
         val vpnActive = vpnNetworks.isNotEmpty()
+        val ethernetActive = ethernetNetworks.isNotEmpty()
+        val usbTetheringActive = usbTetheringNetworks.isNotEmpty()
 
-        val curTotalRx = TrafficStats.getTotalRxBytes().let { if (it < 0L) prevTotalRx.coerceAtLeast(0L) else it }
-        val curTotalTx = TrafficStats.getTotalTxBytes().let { if (it < 0L) prevTotalTx.coerceAtLeast(0L) else it }
-        val curMobileRx = TrafficStats.getMobileRxBytes().let { if (it < 0L) prevMobileRx.coerceAtLeast(0L) else it }
-        val curMobileTx = TrafficStats.getMobileTxBytes().let { if (it < 0L) prevMobileTx.coerceAtLeast(0L) else it }
+        // ACTUAL per-interface counters. Android's *total* counters span
+        // multiple interfaces and *mobile* counters span mobile interfaces;
+        // subtracting them does NOT produce reliable Wi-Fi-only usage. We read
+        // the real counters of the Wi-Fi interface and the cellular interface
+        // separately. When a per-interface counter is unavailable we report
+        // zero for that transport rather than fabricating it.
+        val wifiIface = interfaceForTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val mobileIface = interfaceForTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
 
-        if (prevTotalRx < 0L) {
-            prevTotalRx = curTotalRx
-            prevTotalTx = curTotalTx
-            prevMobileRx = curMobileRx
-            prevMobileTx = curMobileTx
+        val curWifi = readIfaceCounters(wifiIface)
+        val curMobile = readIfaceCounters(mobileIface) ?: readMobileCounters()
+
+        // First observation: seed baselines, emit no traffic.
+        if (prevWifiRx < 0L && prevMobileRx < 0L) {
+            prevWifiRx = curWifi?.first ?: 0L
+            prevWifiTx = curWifi?.second ?: 0L
+            prevMobileRx = curMobile?.first ?: 0L
+            prevMobileTx = curMobile?.second ?: 0L
+            prevWifiIface = wifiIface
+            prevMobileIface = mobileIface
             return NetworkTickResult(wifiIdentity, simIdentity, 0L, 0L, 0L, 0L, vpnActive)
         }
 
-        val totalRxDelta = if (curTotalRx >= prevTotalRx) curTotalRx - prevTotalRx else 0L
-        val totalTxDelta = if (curTotalTx >= prevTotalTx) curTotalTx - prevTotalTx else 0L
-        val mobileRxDelta = if (curMobileRx >= prevMobileRx) curMobileRx - prevMobileRx else 0L
-        val mobileTxDelta = if (curMobileTx >= prevMobileTx) curMobileTx - prevMobileTx else 0L
+        // Interface rename/restart resets the per-interface baseline.
+        val wifiSame = wifiIface == prevWifiIface
+        val mobileSame = mobileIface == prevMobileIface
 
-        prevTotalRx = curTotalRx
-        prevTotalTx = curTotalTx
-        prevMobileRx = curMobileRx
-        prevMobileTx = curMobileTx
+        val wifiRxDeltaRaw = if (wifiSame && curWifi != null && curWifi.first >= prevWifiRx) curWifi.first - prevWifiRx else 0L
+        val wifiTxDeltaRaw = if (wifiSame && curWifi != null && curWifi.second >= prevWifiTx) curWifi.second - prevWifiTx else 0L
+        val mobileRxDelta = if (mobileSame && curMobile != null && curMobile.first >= prevMobileRx) curMobile.first - prevMobileRx else 0L
+        val mobileTxDelta = if (mobileSame && curMobile != null && curMobile.second >= prevMobileTx) curMobile.second - prevMobileTx else 0L
 
-        // Classification: interval bytes are attributed to Wi-Fi only when the
-        // Wi-Fi transport is actually [CONNECTED]; while it is disconnected the
-        // bytes belong to cellular / VPN / other transports and Wi-Fi usage is
-        // reported as zero rather than being fabricated via subtraction.
-        val wifiRxDelta = if (wifiIdentity.state == NetworkTransportState.CONNECTED) {
-            (totalRxDelta - mobileRxDelta).coerceAtLeast(0L)
-        } else {
-            0L
-        }
-        val wifiTxDelta = if (wifiIdentity.state == NetworkTransportState.CONNECTED) {
-            (totalTxDelta - mobileTxDelta).coerceAtLeast(0L)
-        } else {
-            0L
-        }
+        prevWifiRx = curWifi?.first ?: prevWifiRx
+        prevWifiTx = curWifi?.second ?: prevWifiTx
+        prevMobileRx = curMobile?.first ?: prevMobileRx
+        prevMobileTx = curMobile?.second ?: prevMobileTx
+        prevWifiIface = wifiIface
+        prevMobileIface = mobileIface
+
+        // Wi-Fi bytes counted only while the Wi-Fi transport is actually
+        // CONNECTED; disconnected Wi-Fi reports zero, never a fabricated value.
+        val wifiRxDelta = if (wifiIdentity.state == NetworkTransportState.CONNECTED) wifiRxDeltaRaw else 0L
+        val wifiTxDelta = if (wifiIdentity.state == NetworkTransportState.CONNECTED) wifiTxDeltaRaw else 0L
 
         return NetworkTickResult(
             wifiIdentity = wifiIdentity,
@@ -473,8 +537,58 @@ class NetworkCollector(private val context: Context) {
             wifiTxDelta = wifiTxDelta,
             mobileRxDelta = mobileRxDelta,
             mobileTxDelta = mobileTxDelta,
-            vpnActive = vpnActive
+            vpnActive = vpnActive,
+            ethernetActive = ethernetActive,
+            usbTetheringActive = usbTetheringActive,
+            simInventory = resolveSimInventory()
         )
+    }
+
+    /** Reads (rx, tx) byte counters for a network interface, or null if unavailable. */
+    private fun readIfaceCounters(iface: String?): Pair<Long, Long>? {
+        if (iface.isNullOrBlank()) return null
+        // TrafficStats.getRxBytes(String)/getTxBytes(String) require API 31+;
+        // fall back to /proc/net/dev on older devices. Neither path fabricates.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val rx = TrafficStats.getRxBytes(iface)
+            val tx = TrafficStats.getTxBytes(iface)
+            if (rx >= 0L && tx >= 0L) return rx to tx
+        }
+        return readIfaceFromProc(iface)
+    }
+
+    /** Reads per-interface counters from /proc/net/dev (rx bytes, tx bytes). */
+    private fun readIfaceFromProc(iface: String): Pair<Long, Long>? {
+        val lines = runCatching { java.io.File("/proc/net/dev").readLines() }.getOrNull() ?: return null
+        val match = lines.map { it.trim() }.firstOrNull { it.startsWith("$iface:") } ?: return null
+        val parts = match.substringAfter(':').trim().split(Regex("\\s+"))
+        val rx = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        val tx = parts.getOrNull(8)?.toLongOrNull() ?: return null
+        return rx to tx
+    }
+
+    /** Fallback cellular counters when the cellular interface name is unknown. */
+    private fun readMobileCounters(): Pair<Long, Long>? {
+        val rx = TrafficStats.getMobileRxBytes()
+        val tx = TrafficStats.getMobileTxBytes()
+        if (rx < 0L || tx < 0L) return null
+        return rx to tx
+    }
+
+    /** Resolves the network interface name backing a transport, or null. */
+    private fun interfaceForTransport(transport: Int): String? {
+        val cm = connectivityManager ?: return null
+        val candidates = LinkedHashSet<Network>()
+        // Prefer networks we already track, then everything the system knows.
+        if (transport == NetworkCapabilities.TRANSPORT_WIFI) candidates += wifiNetworks.keys
+        if (transport == NetworkCapabilities.TRANSPORT_CELLULAR) candidates += cellularNetworks.keys
+        cm.activeNetwork?.let { candidates += it }
+        runCatching { candidates += cm.allNetworks.toList() }
+        return candidates.firstOrNull { net ->
+            runCatching { cm.getNetworkCapabilities(net) }.getOrNull()?.hasTransport(transport) == true
+        }?.let { net ->
+            runCatching { cm.getLinkProperties(net) }.getOrNull()?.interfaceName
+        }?.takeIf { it.isNotBlank() }
     }
 
     @Suppress("DEPRECATION")
@@ -485,7 +599,14 @@ class NetworkCollector(private val context: Context) {
         // make the transport look connected — which would then attribute traffic
         // to Wi-Fi even while the Wi-Fi radio is down.
         val wifiUp = wifiNetworks.isNotEmpty() || isTransportUp(cm, NetworkCapabilities.TRANSPORT_WIFI)
-        val wifiState = if (wifiUp) NetworkTransportState.CONNECTED else NetworkTransportState.DISCONNECTED
+        // Tri-state: UNKNOWN when we can't tell, UNAVAILABLE when the Wi-Fi
+        // radio itself is off/absent, DISCONNECTED when it's on but not linked.
+        val wifiState = when {
+            wifiUp -> NetworkTransportState.CONNECTED
+            cm == null -> NetworkTransportState.UNKNOWN
+            isWifiRadioOff() -> NetworkTransportState.UNAVAILABLE
+            else -> NetworkTransportState.DISCONNECTED
+        }
         if (!wifiUp) {
             return ActiveWifiIdentity(
                 active = false,
@@ -593,6 +714,44 @@ class NetworkCollector(private val context: Context) {
         )
     }
 
+    /**
+     * Full SIM inventory where READ_PHONE_STATE permits. `active=true` marks
+     * the subscription currently selected for cellular data. Returns empty
+     * when permission isn't granted or the device exposes nothing — never
+     * invented entries. Per-SIM accounting is attempted separately and is
+     * only claimed where the device exposes it.
+     */
+    @SuppressLint("MissingPermission")
+    fun resolveSimInventory(): List<ActiveSimIdentity> {
+        val sm = subscriptionManager ?: return emptyList()
+        val hasPhonePerm = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPhonePerm) return emptyList()
+        val infos = runCatching { sm.activeSubscriptionInfoList }.getOrNull().orEmpty()
+        val activeDataSubId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            SubscriptionManager.getActiveDataSubscriptionId()
+        } else {
+            SubscriptionManager.getDefaultDataSubscriptionId()
+        }
+        return infos.map { info ->
+            val carrier = info.carrierName?.toString()?.takeIf { it.isNotBlank() }
+                ?: info.displayName?.toString()?.takeIf { it.isNotBlank() }
+                ?: ""
+            val slot = info.simSlotIndex
+            ActiveSimIdentity(
+                active = info.subscriptionId == activeDataSubId,
+                state = NetworkTransportState.CONNECTED,
+                simKey = "sim_" + info.subscriptionId + "_slot_" + slot,
+                subscriptionId = info.subscriptionId,
+                slotIndex = slot,
+                displayName = info.displayName?.toString()?.takeIf { it.isNotBlank() } ?: ("SIM " + (slot + 1)),
+                carrierName = carrier,
+                networkTypeLabel = resolveCellularType(info.subscriptionId, hasPhonePerm)
+            )
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun resolveCellularType(subId: Int, hasPhonePerm: Boolean): String {
         if (!hasPhonePerm) return "Cellular"
@@ -621,6 +780,12 @@ class NetworkCollector(private val context: Context) {
             else -> "Mobile"
         }
     }
+
+    /** True when the Wi-Fi radio is known to be disabled. */
+    @Suppress("DEPRECATION")
+    private fun isWifiRadioOff(): Boolean = runCatching {
+        wifiManager?.isWifiEnabled == false
+    }.getOrDefault(false)
 
     /**
      * Whether the transport identified by [transport] is the *currently
@@ -658,6 +823,10 @@ class NetworkCollector(private val context: Context) {
         val wifiByUid = HashMap<Int, Long>()
         val mobileByUid = HashMap<Int, Long>()
         val simMobileByUid = HashMap<Int, Long>()
+        val wifiFgByUid = HashMap<Int, Long>()
+        val wifiBgByUid = HashMap<Int, Long>()
+        val mobFgByUid = HashMap<Int, Long>()
+        val mobBgByUid = HashMap<Int, Long>()
 
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
         runCatching {
@@ -675,7 +844,13 @@ class NetworkCollector(private val context: Context) {
                 val bucket = NetworkStats.Bucket()
                 while (wifiStats.hasNextBucket()) {
                     wifiStats.getNextBucket(bucket)
-                    wifiByUid[bucket.uid] = (wifiByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                    val bytes = bucket.rxBytes + bucket.txBytes
+                    wifiByUid[bucket.uid] = (wifiByUid[bucket.uid] ?: 0L) + bytes
+                    if (bucket.state == NetworkStats.Bucket.STATE_FOREGROUND) {
+                        wifiFgByUid[bucket.uid] = (wifiFgByUid[bucket.uid] ?: 0L) + bytes
+                    } else {
+                        wifiBgByUid[bucket.uid] = (wifiBgByUid[bucket.uid] ?: 0L) + bytes
+                    }
                 }
                 wifiStats.close()
             }
@@ -684,7 +859,13 @@ class NetworkCollector(private val context: Context) {
                 val bucket = NetworkStats.Bucket()
                 while (mobStats.hasNextBucket()) {
                     mobStats.getNextBucket(bucket)
-                    mobileByUid[bucket.uid] = (mobileByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                    val bytes = bucket.rxBytes + bucket.txBytes
+                    mobileByUid[bucket.uid] = (mobileByUid[bucket.uid] ?: 0L) + bytes
+                    if (bucket.state == NetworkStats.Bucket.STATE_FOREGROUND) {
+                        mobFgByUid[bucket.uid] = (mobFgByUid[bucket.uid] ?: 0L) + bytes
+                    } else {
+                        mobBgByUid[bucket.uid] = (mobBgByUid[bucket.uid] ?: 0L) + bytes
+                    }
                 }
                 mobStats.close()
             }
@@ -732,7 +913,11 @@ class NetworkCollector(private val context: Context) {
                     appName = label,
                     foregroundTimeMs = fg,
                     wifiBytes = wBytes,
-                    mobileBytes = mBytes
+                    mobileBytes = mBytes,
+                    wifiForegroundBytes = wifiFgByUid[appInfo.uid] ?: 0L,
+                    wifiBackgroundBytes = wifiBgByUid[appInfo.uid] ?: 0L,
+                    mobileForegroundBytes = mobFgByUid[appInfo.uid] ?: 0L,
+                    mobileBackgroundBytes = mobBgByUid[appInfo.uid] ?: 0L
                 )
             }
         }

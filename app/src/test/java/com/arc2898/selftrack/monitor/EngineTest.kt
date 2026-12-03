@@ -3,6 +3,7 @@ package com.arc2898.selftrack.monitor
 import androidx.test.core.app.ApplicationProvider
 import com.arc2898.selftrack.SelfTrackApplication
 import com.arc2898.selftrack.awaitTrue
+import com.arc2898.selftrack.model.NetworkLabTestKind
 import com.arc2898.selftrack.model.NetworkTransportState
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -183,6 +184,41 @@ class EngineTest {
         engine.accrueScreenTime(900L, 50_000L, false)
         assertEquals(0L, engine.peekDailyStats().screenOffMs - base.screenOffMs)
         assertEquals(0L, engine.peekDailyStats().screenOnMs - base.screenOnMs)
+    }
+
+    // --- network laboratory --------------------------------------------------
+
+    @Test
+    fun networkLabTest_userInitiated_recordsResultLocally_andClearsRunning() {
+        val before = engine.uiState.value.networkLabResults.size
+
+        engine.startNetworkLabTest(NetworkLabTestKind.SIGNAL, server = "test", durationMs = 1L)
+
+        awaitTrue { engine.uiState.value.networkLabLastResult != null && !engine.uiState.value.networkLabRunning }
+
+        val r = engine.uiState.value.networkLabLastResult!!
+        assertEquals(NetworkLabTestKind.SIGNAL, r.kind)
+        assertEquals("test", r.server)
+        assertTrue(engine.uiState.value.networkLabResults.size >= before + 1)
+        assertFalse(engine.uiState.value.networkLabRunning)
+    }
+
+    @Test
+    fun networkLabTest_bytesToMbps_isCorrect() {
+        // 1,000,000 bytes over 1 second = 8 Mbps
+        assertEquals(8.0f, engine.bytesToMbps(1_000_000L, 1000L), 0.0001f)
+        // 8000 bytes over 1 second = 0.064 Mbps
+        assertEquals(0.064f, engine.bytesToMbps(8_000L, 1000L), 0.0001f)
+        // no bytes -> 0
+        assertEquals(0f, engine.bytesToMbps(0L, 1000L), 0f)
+        // no duration -> 0
+        assertEquals(0f, engine.bytesToMbps(100L, 0L), 0f)
+    }
+
+    @Test
+    fun stopNetworkLabTest_whenIdle_doesNotThrow_andClearsRunning() {
+        engine.stopNetworkLabTest()
+        assertFalse(engine.uiState.value.networkLabRunning)
     }
 
     // --- network classification ---------------------------------------------

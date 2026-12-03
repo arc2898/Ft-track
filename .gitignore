@@ -16,6 +16,7 @@ build/
 # Signing material — must never be committed
 *.keystore
 *.jks
+keystore.properties
 *.p12
 *.pek
 

@@ -20,15 +20,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.SimCard
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.arc2898.selftrack.model.NetworkLabTestKind
 import com.arc2898.selftrack.model.NetworkRange
 import com.arc2898.selftrack.model.SimNetworkUsage
 import com.arc2898.selftrack.model.TelemetryUiState
@@ -75,7 +84,9 @@ fun NetworkScreen(
     onRequestLocation: () -> Unit,
     onRequestPhoneState: () -> Unit,
     onOpenLocationSettings: () -> Unit,
-    onOpenUsageAccess: () -> Unit
+    onOpenUsageAccess: () -> Unit,
+    onStartNetworkLab: (NetworkLabTestKind, String, Long) -> Unit,
+    onStopNetworkLab: () -> Unit
 ) {
     val net = state.network
     val perms = state.permissions
@@ -87,6 +98,10 @@ fun NetworkScreen(
 
     val totalWifiBytes = (state.totalWifiRxBytes + state.totalWifiTxBytes).coerceAtLeast(0L)
     val totalMobileBytes = (state.totalMobileRxBytes + state.totalMobileTxBytes).coerceAtLeast(0L)
+
+    var selectedLabKind by remember { mutableStateOf(NetworkLabTestKind.DOWNLOAD) }
+    var labServer by remember { mutableStateOf("cloudflare.com") }
+    var labDurationSec by remember { mutableStateOf(10) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -235,6 +250,167 @@ fun NetworkScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // ==================== NETWORK LABORATORY ====================
+        item {
+            TelemetryCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = SelfTrackColors.WifiCyan
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "Network Laboratory",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (state.networkLabRunning) {
+                                    "Measuring network conditions..."
+                                } else {
+                                    "User-started tests - results stay on this device"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                SegmentedPillRow(
+                    options = NetworkLabTestKind.entries,
+                    selected = selectedLabKind,
+                    labelProvider = { it.label },
+                    onSelect = { selectedLabKind = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = labServer,
+                    onValueChange = { labServer = it },
+                    label = { Text("Test server") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Duration: " + labDurationSec + "s",
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Slider(
+                    value = labDurationSec.toFloat(),
+                    onValueChange = { labDurationSec = it.toInt().coerceIn(1, 30) },
+                    valueRange = 1f..30f,
+                    steps = 9
+                )
+                Text(
+                    text = "Estimated data consumption: " + estimateLabDataLabel(selectedLabKind, labDurationSec * 1000L, net, state.networkLabLastResult),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                if (state.networkLabRunning) {
+                    FilledTonalButton(
+                        onClick = onStopNetworkLab,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Stop Test") }
+                } else {
+                    Button(
+                        onClick = { onStartNetworkLab(selectedLabKind, labServer.trim(), labDurationSec * 1000L) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) { Text("Start " + selectedLabKind.label + " Test") }
+                }
+
+                // ---- network comparison: Wi-Fi vs cellular ----
+                if (net.wifiActive && net.mobileActive) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Live Wi-Fi vs Cellular comparison", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Wi-Fi", style = MaterialTheme.typography.labelMedium, color = SelfTrackColors.WifiCyan)
+                            Text("Down " + Formatters.formatSpeed(net.wifiRxBytesPerSec), style = MaterialTheme.typography.bodySmall)
+                            Text("Up " + Formatters.formatSpeed(net.wifiTxBytesPerSec), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Cellular", style = MaterialTheme.typography.labelMedium, color = SelfTrackColors.MobileViolet)
+                            Text("Down " + Formatters.formatSpeed(net.mobileRxBytesPerSec), style = MaterialTheme.typography.bodySmall)
+                            Text("Up " + Formatters.formatSpeed(net.mobileTxBytesPerSec), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+
+                // ---- last result ----
+                state.networkLabLastResult?.let { r ->
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Column {
+                        Text("Last result", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(r.kind.label + " - " + r.server, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        Text(Formatters.formatDateTime(r.startedAtMs) + " - " + Formatters.formatDurationCompact(r.durationMs) + " - " + r.networkType, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        when (r.kind) {
+                            NetworkLabTestKind.DOWNLOAD -> {
+                                Text("Down " + formatMbps(r.rxMbps), style = MaterialTheme.typography.bodySmall)
+                                Text("Up " + formatMbps(r.txMbps), style = MaterialTheme.typography.bodySmall)
+                            }
+                            NetworkLabTestKind.UPLOAD -> {
+                                Text("Up " + formatMbps(r.txMbps), style = MaterialTheme.typography.bodySmall)
+                                Text("Down " + formatMbps(r.rxMbps), style = MaterialTheme.typography.bodySmall)
+                            }
+                            NetworkLabTestKind.PING, NetworkLabTestKind.JITTER, NetworkLabTestKind.PACKET_LOSS -> {
+                                if (!r.measured) {
+                                    Text("Not measured (unsupported / no network)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else {
+                                    Text("Ping " + trim1(r.pingMs) + " ms", style = MaterialTheme.typography.bodySmall)
+                                    Text("Jitter " + trim1(r.jitterMs) + " ms", style = MaterialTheme.typography.bodySmall)
+                                    Text("Packet loss " + trim1(r.packetLossPct) + "%", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            NetworkLabTestKind.SIGNAL -> {
+                                Text("Signal " + r.signalStrengthDbm + " dBm", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Text("Estimated data " + Formatters.formatBytes(r.estimatedDataBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // ---- test history ----
+                if (state.networkLabResults.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Test history", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    state.networkLabResults.take(10).forEach { r ->
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(r.kind.label + " - " + r.server, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(Formatters.formatShortTime(r.startedAtMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(historyLine(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
         }
@@ -792,4 +968,39 @@ private fun SimUsageItemRow(
             )
         }
     }
+}
+
+// ---- Network Laboratory helpers --------------------------------------------
+
+private fun formatMbps(mbps: Float): String =
+    if (mbps >= 1000f) String.format(Locale.US, "%.2f Gbps", mbps / 1000f)
+    else String.format(Locale.US, "%.2f Mbps", mbps)
+
+private fun trim1(v: Float): String = String.format(Locale.US, "%.1f", v)
+
+private fun historyLine(r: com.arc2898.selftrack.model.NetworkLabResult): String = when (r.kind) {
+    NetworkLabTestKind.DOWNLOAD, NetworkLabTestKind.UPLOAD -> {
+        "Down " + formatMbps(r.rxMbps) + "  Up " + formatMbps(r.txMbps) +
+            "  " + Formatters.formatBytes(r.estimatedDataBytes) + "  " + Formatters.formatDurationCompact(r.durationMs)
+    }
+    NetworkLabTestKind.PING, NetworkLabTestKind.JITTER, NetworkLabTestKind.PACKET_LOSS -> {
+        if (!r.measured) "Not measured" else "Ping " + trim1(r.pingMs) + " ms  Jitter " + trim1(r.jitterMs) + " ms  Loss " + trim1(r.packetLossPct) + "%"
+    }
+    NetworkLabTestKind.SIGNAL -> (if (!r.measured) "Not measured  " else "") + "Signal " + r.signalStrengthDbm + " dBm  " + r.networkType
+}
+
+@Composable
+private fun estimateLabDataLabel(
+    kind: NetworkLabTestKind,
+    durationMs: Long,
+    net: com.arc2898.selftrack.model.NetworkPoint,
+    last: com.arc2898.selftrack.model.NetworkLabResult?
+): String {
+    val seconds = durationMs / 1000f
+    if (kind != NetworkLabTestKind.DOWNLOAD && kind != NetworkLabTestKind.UPLOAD) return "no transfer (measurement only)"
+    // Assume ~10 Mbps each way as a rough planning figure unless we already
+    // measured faster; this is a clearly-labelled estimate, not a result.
+    val mbps = (last?.let { if (kind == NetworkLabTestKind.DOWNLOAD) it.rxMbps else it.txMbps } ?: 0f).coerceAtLeast(1f)
+    val bytes = ((mbps * 1_000_000f / 8f) * seconds).toLong()
+    return Formatters.formatBytes(bytes) + " (estimated)"
 }

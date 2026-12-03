@@ -7,6 +7,8 @@ import android.database.sqlite.SQLiteOpenHelper
 import com.arc2898.selftrack.model.BatteryPoint
 import com.arc2898.selftrack.model.BatterySession
 import com.arc2898.selftrack.model.ChargeState
+import com.arc2898.selftrack.model.NetworkLabResult
+import com.arc2898.selftrack.model.NetworkLabTestKind
 import com.arc2898.selftrack.model.NetworkPoint
 import com.arc2898.selftrack.model.NetworkRange
 import com.arc2898.selftrack.model.PlugType
@@ -188,6 +190,27 @@ class SelfTrackDatabaseHelper(context: Context) :
             )
             """.trimIndent()
         )
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS network_lab_tests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                server TEXT NOT NULL,
+                started_at_ms INTEGER NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                tx_mbps REAL NOT NULL,
+                rx_mbps REAL NOT NULL,
+                ping_ms REAL NOT NULL,
+                jitter_ms REAL NOT NULL,
+                packet_loss_pct REAL NOT NULL,
+                signal_strength_dbm INTEGER NOT NULL,
+                network_type TEXT NOT NULL,
+                estimated_data_bytes INTEGER NOT NULL,
+                measured INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -217,6 +240,29 @@ class SelfTrackDatabaseHelper(context: Context) :
                     db.execSQL(
                         "CREATE INDEX IF NOT EXISTS idx_sessions_start " +
                             "ON battery_sessions(start_ts)"
+                    )
+                }
+                // v2 -> v3: network laboratory test history.
+                2 -> {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS network_lab_tests (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            kind TEXT NOT NULL,
+                            server TEXT NOT NULL,
+                            started_at_ms INTEGER NOT NULL,
+                            duration_ms INTEGER NOT NULL,
+                            tx_mbps REAL NOT NULL,
+                            rx_mbps REAL NOT NULL,
+                            ping_ms REAL NOT NULL,
+                            jitter_ms REAL NOT NULL,
+                            packet_loss_pct REAL NOT NULL,
+                            signal_strength_dbm INTEGER NOT NULL,
+                            network_type TEXT NOT NULL,
+                            estimated_data_bytes INTEGER NOT NULL,
+                            measured INTEGER NOT NULL DEFAULT 1
+                        )
+                        """.trimIndent()
                     )
                 }
                 else -> error("No migration path from DB version $version to $newVersion")
@@ -689,6 +735,63 @@ class SelfTrackDatabaseHelper(context: Context) :
         return result
     }
 
+    @Synchronized
+    fun saveNetworkLabResult(result: NetworkLabResult) {
+        writableDatabase.insert(
+            "network_lab_tests",
+            null,
+            ContentValues().apply {
+                put("kind", result.kind.name)
+                put("server", result.server)
+                put("started_at_ms", result.startedAtMs)
+                put("duration_ms", result.durationMs)
+                put("tx_mbps", result.txMbps)
+                put("rx_mbps", result.rxMbps)
+                put("ping_ms", result.pingMs)
+                put("jitter_ms", result.jitterMs)
+                put("packet_loss_pct", result.packetLossPct)
+                put("signal_strength_dbm", result.signalStrengthDbm)
+                put("network_type", result.networkType)
+                put("estimated_data_bytes", result.estimatedDataBytes)
+                put("measured", if (result.measured) 1 else 0)
+            }
+        )
+    }
+
+    @Synchronized
+    fun getNetworkLabResults(limit: Int = 50): List<NetworkLabResult> {
+        val rows = mutableListOf<NetworkLabResult>()
+        val sql = """
+            SELECT id, kind, server, started_at_ms, duration_ms, tx_mbps, rx_mbps, ping_ms, jitter_ms,
+                   packet_loss_pct, signal_strength_dbm, network_type, estimated_data_bytes, measured
+            FROM network_lab_tests
+            ORDER BY started_at_ms DESC
+            LIMIT ?
+        """.trimIndent()
+
+        writableDatabase.rawQuery(sql, arrayOf(limit.toString())).use { c ->
+            while (c.moveToNext()) {
+                rows += NetworkLabResult(
+                    id = c.getLong(0),
+                    kind = NetworkLabTestKind.fromToken(c.getString(1)) ?: NetworkLabTestKind.DOWNLOAD,
+                    server = c.getString(2),
+                    startedAtMs = c.getLong(3),
+                    durationMs = c.getLong(4),
+                    txMbps = c.getFloat(5),
+                    rxMbps = c.getFloat(6),
+                    pingMs = c.getFloat(7),
+                    jitterMs = c.getFloat(8),
+                    packetLossPct = c.getFloat(9),
+                    signalStrengthDbm = c.getInt(10),
+                    networkType = c.getString(11),
+                    estimatedDataBytes = c.getLong(12),
+                    measured = c.getInt(13) != 0
+                )
+            }
+        }
+        return rows
+    }
+
     private fun buildDayRangeWhere(range: NetworkRange): Pair<String, Array<String>> {
         val now = System.currentTimeMillis()
         return when (range) {
@@ -760,8 +863,9 @@ class SelfTrackDatabaseHelper(context: Context) :
         /**
          * v1: original schema. v2: adds `bat_charge_state` to
          * `telemetry_samples` and `idx_sessions_start` to `battery_sessions`.
-         * Any change here needs a matching `when` branch in [onUpgrade].
+         * v3: adds `network_lab_tests` for user-initiated network laboratory
+         * history. Any change here needs a matching `when` branch in [onUpgrade].
          */
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }
