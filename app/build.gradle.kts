@@ -55,6 +55,12 @@ android {
                 enable = false
             }
         }
+
+        // Prerelease: same signing/robustness as release, marked "-prerelease".
+        create("prerelease") {
+            initWith(getByName("release"))
+            versionNameSuffix = "-prerelease"
+        }
     }
 
     buildFeatures {
