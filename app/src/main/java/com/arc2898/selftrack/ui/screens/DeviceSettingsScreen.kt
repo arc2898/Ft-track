@@ -37,6 +37,7 @@ import com.arc2898.selftrack.ui.components.TelemetryCard
 import com.arc2898.selftrack.ui.components.UsageShareBar
 import com.arc2898.selftrack.ui.theme.SelfTrackColors
 import com.arc2898.selftrack.util.Formatters
+import androidx.compose.ui.text.style.TextOverflow
 import java.util.Locale
 
 @Composable
@@ -65,13 +66,17 @@ fun DeviceScreen(
         item {
             Text(
                 text = "Device Telemetry",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "${Build.MANUFACTURER} ${Build.MODEL} • Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

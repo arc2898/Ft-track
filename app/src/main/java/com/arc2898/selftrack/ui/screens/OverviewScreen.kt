@@ -94,8 +94,10 @@ fun OverviewScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Self Track",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         LivePulseBadge(isMonitoring = state.isMonitoring)
@@ -440,7 +442,8 @@ fun OverviewScreen(
                     Text(
                         text = "Simultaneous Network (Live 1s)",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
                     )
                     if (net.wifiActive && net.mobileActive) {
                         Surface(

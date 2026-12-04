@@ -10,28 +10,45 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arc2898.selftrack.model.SystemActionType
 import com.arc2898.selftrack.monitor.SelfTrackEngine
@@ -48,14 +65,15 @@ import com.arc2898.selftrack.ui.screens.SettingsScreen
 import com.arc2898.selftrack.ui.screens.TermsAndConditionsScreen
 import com.arc2898.selftrack.ui.theme.SelfTrackTheme
 import com.arc2898.selftrack.util.SystemActionsHelper
+import kotlinx.coroutines.launch
 
 private enum class NavTab(val label: String, val icon: ImageVector) {
     OVERVIEW("Overview", Icons.Rounded.Dashboard),
     BATTERY("Battery", Icons.Rounded.BatteryChargingFull),
     NETWORK("Network", Icons.Rounded.Wifi),
     ALERTS("Alerts", Icons.Rounded.Warning),
-    DATA("Data", Icons.Rounded.IosShare),
-    DEVICE("Device", Icons.Rounded.Devices),
+    DATA("Data Explorer", Icons.Rounded.Storage),
+    DEVICE("Device Specs", Icons.Rounded.Devices),
     SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
@@ -97,11 +115,6 @@ class MainActivity : ComponentActivity() {
                     onToggleMonitoring = { enabled ->
                         engine.updateSettings { it.copy(monitoringEnabled = enabled) }
                         if (enabled) {
-                            // The service — and only the service — starts the
-                            // engine, and only after it has successfully
-                            // promoted itself to a foreground service. Starting
-                            // the engine here as well would run monitoring
-                            // unguarded whenever that promotion failed.
                             runCatching { SelfTrackMonitorService.start(this) }
                                 .onFailure {
                                     engine.reportMonitoringError(
@@ -133,6 +146,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SelfTrackRoot(
     engine: SelfTrackEngine,
@@ -143,9 +157,15 @@ private fun SelfTrackRoot(
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var settingsSubPage by rememberSaveable { mutableStateOf(SettingsSubPage.NONE) }
     val context = LocalContext.current
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
-    BackHandler(enabled = settingsSubPage != SettingsSubPage.NONE) {
-        settingsSubPage = SettingsSubPage.NONE
+    BackHandler(enabled = drawerState.isOpen || settingsSubPage != SettingsSubPage.NONE) {
+        if (drawerState.isOpen) {
+            scope.launch { drawerState.close() }
+        } else {
+            settingsSubPage = SettingsSubPage.NONE
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -182,114 +202,141 @@ private fun SelfTrackRoot(
         SystemActionsHelper.openSystemAction(context, SystemActionType.LOCATION_SETTINGS)
     }
 
-    Scaffold(
-        bottomBar = {
-            if (settingsSubPage == SettingsSubPage.NONE) {
-                NavigationBar {
-                    NavTab.entries.forEachIndexed { index, tab ->
-                        NavigationBarItem(
-                            selected = selectedTabIndex == index,
-                            onClick = { selectedTabIndex = index },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                    }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "Self Track Telemetry",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+
+                NavTab.entries.forEachIndexed { index, tab ->
+                    NavigationDrawerItem(
+                        icon = { Icon(tab.icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                        selected = selectedTabIndex == index,
+                        onClick = {
+                            selectedTabIndex = index
+                            settingsSubPage = SettingsSubPage.NONE
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
                 }
             }
         }
-    ) { innerPadding ->
-        if (settingsSubPage != SettingsSubPage.NONE) {
-            when (settingsSubPage) {
-                SettingsSubPage.ABOUT -> AboutScreen(
-                    contentPadding = innerPadding,
-                    onBack = { settingsSubPage = SettingsSubPage.NONE }
-                )
-                SettingsSubPage.PRIVACY_POLICY -> PrivacyPolicyScreen(
-                    contentPadding = innerPadding,
-                    onBack = { settingsSubPage = SettingsSubPage.NONE }
-                )
-                SettingsSubPage.TERMS_CONDITIONS -> TermsAndConditionsScreen(
-                    contentPadding = innerPadding,
-                    onBack = { settingsSubPage = SettingsSubPage.NONE }
-                )
-                SettingsSubPage.NONE -> Unit
+    ) {
+        Scaffold(
+            topBar = {
+                if (settingsSubPage == SettingsSubPage.NONE) {
+                    CenterAlignedTopAppBar(
+                        title = { Text(NavTab.entries[selectedTabIndex].label) },
+                        navigationIcon = {
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(Icons.Rounded.Menu, contentDescription = "Open Drawer")
+                            }
+                        },
+                        actions = {
+                            IconButton(onClick = onExportReport) {
+                                Icon(Icons.Rounded.IosShare, contentDescription = "Export Report")
+                            }
+                        }
+                    )
+                }
             }
-            return@Scaffold
-        }
+        ) { innerPadding ->
+            if (settingsSubPage != SettingsSubPage.NONE) {
+                when (settingsSubPage) {
+                    SettingsSubPage.ABOUT -> AboutScreen(
+                        contentPadding = innerPadding,
+                        onBack = { settingsSubPage = SettingsSubPage.NONE }
+                    )
+                    SettingsSubPage.PRIVACY_POLICY -> PrivacyPolicyScreen(
+                        contentPadding = innerPadding,
+                        onBack = { settingsSubPage = SettingsSubPage.NONE }
+                    )
+                    SettingsSubPage.TERMS_CONDITIONS -> TermsAndConditionsScreen(
+                        contentPadding = innerPadding,
+                        onBack = { settingsSubPage = SettingsSubPage.NONE }
+                    )
+                    SettingsSubPage.NONE -> Unit
+                }
+                return@Scaffold
+            }
 
-        when (NavTab.entries[selectedTabIndex]) {
-            NavTab.OVERVIEW -> OverviewScreen(
-                state = state,
-                contentPadding = innerPadding,
-                onToggleMonitoring = onToggleMonitoring,
-                onNavigateTab = { selectedTabIndex = it },
-                onRequestLocationAndPhone = requestLocationAndPhone,
-                onRequestNotifications = requestNotifications,
-                onRequestBatteryOptIgnore = requestBatteryOptIgnore,
-                onOpenUsageAccess = openUsageAccess,
-                onOptimizeNow = { engine.runBatteryOptimizationAudit() }
-            )
+            when (NavTab.entries[selectedTabIndex]) {
+                NavTab.OVERVIEW -> OverviewScreen(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onToggleMonitoring = onToggleMonitoring,
+                    onNavigateTab = { selectedTabIndex = it },
+                    onRequestLocationAndPhone = requestLocationAndPhone,
+                    onRequestNotifications = requestNotifications,
+                    onRequestBatteryOptIgnore = requestBatteryOptIgnore,
+                    onOpenUsageAccess = openUsageAccess,
+                    onOptimizeNow = { engine.runBatteryOptimizationAudit() }
+                )
 
-            NavTab.BATTERY -> BatteryScreen(
-                state = state,
-                contentPadding = innerPadding,
-                onSelectRange = { engine.selectBatteryRange(it) },
-                onOptimizeNow = { engine.runBatteryOptimizationAudit() },
-                onDismissMessage = { engine.dismissOptimizerMessage() },
-                onUpdateSettings = { engine.updateSettings(it) }
-            )
+                NavTab.BATTERY -> BatteryScreen(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onSelectRange = { engine.selectBatteryRange(it) },
+                    onOptimizeNow = { engine.runBatteryOptimizationAudit() },
+                    onDismissMessage = { engine.dismissOptimizerMessage() },
+                    onUpdateSettings = { engine.updateSettings(it) }
+                )
 
-            NavTab.NETWORK -> NetworkScreen(
-                state = state,
-                contentPadding = innerPadding,
-                onSelectTimeRange = { engine.selectNetworkTimeRange(it) },
-                onSelectBreakdownRange = { engine.selectNetworkBreakdownRange(it) },
-                onRequestLocation = requestLocationAndPhone,
-                onRequestPhoneState = requestLocationAndPhone,
-                onOpenLocationSettings = openLocationSettings,
-                onOpenUsageAccess = openUsageAccess,
-                onStartNetworkLab = { kind, server, durationMs -> engine.startNetworkLabTest(kind, server, durationMs) },
-                onStopNetworkLab = { engine.stopNetworkLabTest() }
-            )
+                NavTab.NETWORK -> NetworkScreen(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onSelectTimeRange = { engine.selectNetworkTimeRange(it) },
+                    onSelectBreakdownRange = { engine.selectNetworkBreakdownRange(it) },
+                    onRequestLocation = requestLocationAndPhone,
+                    onRequestPhoneState = requestLocationAndPhone,
+                    onOpenLocationSettings = openLocationSettings,
+                    onOpenUsageAccess = openUsageAccess,
+                    onStartNetworkLab = { kind, server, durationMs -> engine.startNetworkLabTest(kind, server, durationMs) },
+                    onStopNetworkLab = { engine.stopNetworkLabTest() }
+                )
 
-            NavTab.ALERTS -> AlertsScreen(
-                engine = engine,
-                contentPadding = innerPadding,
-                onRequestNotifications = requestNotifications
-            )
+                NavTab.ALERTS -> AlertsScreen(
+                    engine = engine,
+                    contentPadding = innerPadding,
+                    onRequestNotifications = requestNotifications
+                )
 
-            NavTab.DATA -> DataExplorerScreen(
-                engine = engine,
-                contentPadding = innerPadding
-            )
+                NavTab.DATA -> DataExplorerScreen(
+                    engine = engine,
+                    contentPadding = innerPadding
+                )
 
-            NavTab.DEVICE -> DeviceScreen(
-                state = state,
-                contentPadding = innerPadding,
-                onRequestLocationAndPhone = requestLocationAndPhone,
-                onRequestNotifications = requestNotifications,
-                onRequestBatteryOptIgnore = requestBatteryOptIgnore,
-                onOpenUsageAccess = openUsageAccess,
-                onExportReport = onExportReport
-            )
+                NavTab.DEVICE -> DeviceScreen(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onRequestLocationAndPhone = requestLocationAndPhone,
+                    onRequestNotifications = requestNotifications,
+                    onRequestBatteryOptIgnore = requestBatteryOptIgnore,
+                    onOpenUsageAccess = openUsageAccess,
+                    onExportReport = onExportReport
+                )
 
-            NavTab.SETTINGS -> SettingsScreen(
-                state = state,
-                contentPadding = innerPadding,
-                onToggleMonitoring = onToggleMonitoring,
-                onUpdateSettings = { engine.updateSettings(it) },
-                onOpenAbout = { settingsSubPage = SettingsSubPage.ABOUT },
-                onOpenPrivacyPolicy = { settingsSubPage = SettingsSubPage.PRIVACY_POLICY },
-                onOpenTerms = { settingsSubPage = SettingsSubPage.TERMS_CONDITIONS },
-                onExportReport = onExportReport,
-                onClearAllData = { engine.clearAllTelemetryData() }
-            )
+                NavTab.SETTINGS -> SettingsScreen(
+                    state = state,
+                    contentPadding = innerPadding,
+                    onToggleMonitoring = onToggleMonitoring,
+                    onUpdateSettings = { engine.updateSettings(it) },
+                    onOpenAbout = { settingsSubPage = SettingsSubPage.ABOUT },
+                    onOpenPrivacyPolicy = { settingsSubPage = SettingsSubPage.PRIVACY_POLICY },
+                    onOpenTerms = { settingsSubPage = SettingsSubPage.TERMS_CONDITIONS },
+                    onExportReport = onExportReport,
+                    onClearAllData = { engine.clearAllTelemetryData() }
+                )
+            }
         }
     }
 }
