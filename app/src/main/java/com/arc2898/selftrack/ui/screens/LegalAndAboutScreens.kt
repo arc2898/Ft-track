@@ -102,7 +102,7 @@ fun AboutScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Version 1.0 • Android 8.0+ (Oreo & above)",
+                                text = "Version 2.0 • Android 8.0+ (Oreo & above)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

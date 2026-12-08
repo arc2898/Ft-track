@@ -15,6 +15,7 @@ import com.arc2898.selftrack.MainActivity
 import com.arc2898.selftrack.R
 import com.arc2898.selftrack.model.BatteryPoint
 import com.arc2898.selftrack.model.NetworkPoint
+import com.arc2898.selftrack.model.SelfTrackSettings
 import com.arc2898.selftrack.util.Formatters
 
 object NotificationHelper {
@@ -57,7 +58,9 @@ object NotificationHelper {
         context: Context,
         battery: BatteryPoint,
         network: NetworkPoint,
-        showSpeedDetails: Boolean = true
+        settings: SelfTrackSettings,
+        storagePercent: Int,
+        dataTodayBytes: Long
     ): Notification {
         val openIntent = PendingIntent.getActivity(
             context,
@@ -77,35 +80,42 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val batTitle = "${battery.level}% ${battery.statusText} • ${Formatters.formatCurrentMa(battery.currentMa)} • ${Formatters.formatTempC(battery.tempC)}"
-        val netLine = if (showSpeedDetails) {
-            buildString {
+        val chargeSymbol = if (battery.isCharging) "⚡" else "🔋"
+        val titleText = "$chargeSymbol Self Track • ${battery.level}% (${battery.statusText})"
+
+        val contentDetails = buildString {
+            val items = mutableListOf<String>()
+            if (settings.notifyShowTemp) items.add("Temp: ${Formatters.formatTempC(battery.tempC)}")
+            if (settings.notifyShowStorage) items.add("Storage: $storagePercent% Used")
+            if (settings.notifyShowDataToday) items.add("Data Today: ${Formatters.formatBytes(dataTodayBytes)}")
+            if (settings.notifyShowRadioType) items.add("Radio: ${network.mobileNetworkType}")
+
+            if (items.isNotEmpty()) {
+                append(items.joinToString(" • "))
+            }
+            if (settings.showSpeedInNotification) {
+                append("\n")
                 if (network.wifiActive) {
                     append("Wi-Fi (${network.wifiSsid}): ↓${Formatters.formatSpeed(network.wifiRxBytesPerSec)} ↑${Formatters.formatSpeed(network.wifiTxBytesPerSec)}")
                 } else {
-                    append("Wi-Fi: Off")
+                    append("Wi-Fi Off")
                 }
-                append("  |  ")
                 if (network.mobileActive) {
-                    append("${network.mobileSimLabel}: ↓${Formatters.formatSpeed(network.mobileRxBytesPerSec)}")
-                } else {
-                    append("Mobile: Standby")
+                    append(" | Mobile: ↓${Formatters.formatSpeed(network.mobileRxBytesPerSec)}")
                 }
             }
-        } else {
-            "1s device, battery & network telemetry active"
         }
 
         return NotificationCompat.Builder(context, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat_selftrack)
-            .setContentTitle(batTitle)
-            .setContentText(netLine)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(netLine))
+            .setContentTitle(titleText)
+            .setContentText(contentDetails)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(contentDetails))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openIntent)
-            .addAction(0, "Pause Monitor", stopIntent)
+            .addAction(0, "Pause", stopIntent)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()

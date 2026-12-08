@@ -47,6 +47,7 @@ class SelfTrackEngine(context: Context) {
     private val batteryCollector = BatteryCollector(appContext)
     private val networkCollector = NetworkCollector(appContext)
     private val deviceCollector = DeviceStatsCollector(appContext)
+    private val storageCollector = StorageCollector(appContext)
 
     private val _uiState = MutableStateFlow(TelemetryUiState(settings = prefs.settings.value))
     val uiState: StateFlow<TelemetryUiState> = _uiState.asStateFlow()
@@ -495,6 +496,7 @@ class SelfTrackEngine(context: Context) {
             totalMobileRxBytes = mergedSim.sumOf { it.rxBytes },
             totalMobileTxBytes = mergedSim.sumOf { it.txBytes },
             deviceUsage = deviceSnap,
+            storage = storageCollector.readStorageStats(),
             settings = prefs.settings.value,
             permissions = perms
         )

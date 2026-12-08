@@ -13,10 +13,8 @@ android {
         applicationId = "com.arc2898.selftrack"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 2
+        versionName = "2.0"
     }
 
     buildTypes {
@@ -52,10 +50,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("org.java-websocket:Java-WebSocket:1.5.4")
 
     debugImplementation(libs.androidx.compose.ui.tooling)
-
-    testImplementation(libs.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.junit)
 }

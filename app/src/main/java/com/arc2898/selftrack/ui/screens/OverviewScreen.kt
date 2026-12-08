@@ -1,5 +1,6 @@
 package com.arc2898.selftrack.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SimCard
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -33,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,9 +42,10 @@ import com.arc2898.selftrack.model.TelemetryUiState
 import com.arc2898.selftrack.ui.components.ChartSeries
 import com.arc2898.selftrack.ui.components.LivePulseBadge
 import com.arc2898.selftrack.ui.components.MultiSeriesLineChart
+import com.arc2898.selftrack.ui.components.StorageDonutChart
 import com.arc2898.selftrack.ui.components.TelemetryCard
 import com.arc2898.selftrack.ui.components.UsageShareBar
-import com.arc2898.selftrack.ui.theme.SelfTrackColors
+import com.arc2898.selftrack.ui.theme.LocalSignalColors
 import com.arc2898.selftrack.util.Formatters
 
 @Composable
@@ -61,7 +63,12 @@ fun OverviewScreen(
     val bat = state.battery
     val net = state.network
     val dev = state.deviceUsage
+    val storage = state.storage
     val perms = state.permissions
+
+    val goodSignal = LocalSignalColors.current.goodSignal
+    val badSignal = LocalSignalColors.current.badSignal
+    val silverBorder = LocalSignalColors.current.silverBorder
 
     val needsSetup = !perms.notificationsGranted ||
         !perms.fineLocationGranted ||
@@ -79,11 +86,11 @@ fun OverviewScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Header Card
+        // Minimalist Header Card
         item {
             TelemetryCard(
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
-                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                containerColor = MaterialTheme.colorScheme.surface,
+                borderColor = silverBorder
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -94,14 +101,14 @@ fun OverviewScreen(
                         Text(
                             text = "Self Track",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         LivePulseBadge(isMonitoring = state.isMonitoring)
                     }
                     FilledTonalButton(
                         onClick = { onToggleMonitoring(!state.isMonitoring) },
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
                             imageVector = if (state.isMonitoring) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -121,17 +128,18 @@ fun OverviewScreen(
             }
         }
 
-        // Setup / Permission Readiness Card (if anything recommended is missing)
+        // Setup Card (if needed)
         if (needsSetup) {
             item {
                 TelemetryCard(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    borderColor = silverBorder
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Rounded.Security,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = goodSignal
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -142,7 +150,7 @@ fun OverviewScreen(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Grant permissions so Self Track can separate Wi-Fi-to-Wi-Fi SSIDs, SIM-to-SIM usage, and stay alive 24/7.",
+                        text = "Grant permissions so Self Track can separate Wi-Fi, SIM, and storage telemetry continuously.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -155,7 +163,7 @@ fun OverviewScreen(
                             Button(
                                 onClick = onRequestLocationAndPhone,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text("Wi-Fi & SIM", maxLines = 1)
                             }
@@ -164,7 +172,7 @@ fun OverviewScreen(
                             FilledTonalButton(
                                 onClick = onRequestNotifications,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text("Alerts", maxLines = 1)
                             }
@@ -173,7 +181,7 @@ fun OverviewScreen(
                             FilledTonalButton(
                                 onClick = onRequestBatteryOptIgnore,
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(10.dp)
                             ) {
                                 Text("Keep Alive", maxLines = 1)
                             }
@@ -184,27 +192,28 @@ fun OverviewScreen(
                         FilledTonalButton(
                             onClick = onOpenUsageAccess,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Grant Usage Access (Per-App Screen & Data)")
+                            Text("Grant Usage Access (Per-App Data)")
                         }
                     }
                 }
             }
         }
 
-        // Bento Grid Row 1: Battery & Health
+        // Fixed Card Row 1: Battery & Health
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val batColor = if (bat.isCharging) SelfTrackColors.ChargeGreen
-                else if (bat.level <= 20) SelfTrackColors.HotCoral
-                else SelfTrackColors.DrainAmber
+                val batColor = if (bat.isCharging) goodSignal else if (bat.level <= 20) badSignal else goodSignal
 
                 TelemetryCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(140.dp),
+                    borderColor = silverBorder,
                     onClick = { onNavigateTab(1) }
                 ) {
                     Row(
@@ -222,14 +231,14 @@ fun OverviewScreen(
                             imageVector = if (bat.isCharging) Icons.Rounded.BatteryChargingFull else Icons.Rounded.BatteryStd,
                             contentDescription = null,
                             tint = batColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "${bat.level}%",
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.Bold,
                         color = batColor
                     )
                     Text(
@@ -238,22 +247,13 @@ fun OverviewScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "${Formatters.formatCurrentMa(bat.currentMa)} • ${Formatters.formatPowerWatts(bat.powerWatts)} • ${Formatters.formatTempC(bat.tempC)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                val healthColor = when {
-                    state.batteryHealth.score >= 85 -> SelfTrackColors.ChargeGreen
-                    state.batteryHealth.score >= 70 -> SelfTrackColors.MintTeal
-                    else -> SelfTrackColors.DrainAmber
                 }
 
                 TelemetryCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(140.dp),
+                    borderColor = silverBorder,
                     onClick = { onNavigateTab(1) }
                 ) {
                     Row(
@@ -270,46 +270,94 @@ fun OverviewScreen(
                         Icon(
                             imageVector = Icons.Rounded.Bolt,
                             contentDescription = null,
-                            tint = healthColor,
-                            modifier = Modifier.size(20.dp)
+                            tint = goodSignal,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "${state.batteryHealth.score}/100",
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = healthColor
+                        fontWeight = FontWeight.Bold,
+                        color = goodSignal
                     )
                     Text(
                         text = state.batteryHealth.grade.label,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    FilledTonalButton(
-                        onClick = {
-                            onOptimizeNow()
-                            onNavigateTab(1)
-                        },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp),
-                        shape = RoundedCornerShape(8.dp)
+                }
+            }
+        }
+
+        // Storage Telemetry Card
+        item {
+            TelemetryCard(
+                borderColor = silverBorder,
+                onClick = { onNavigateTab(3) }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Storage,
+                            contentDescription = null,
+                            tint = goodSignal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Storage Telemetry",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "${storage.usedPercent}% Used",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (storage.usedPercent > 90) badSignal else goodSignal,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    StorageDonutChart(
+                        usedBytes = storage.usedBytes,
+                        freeBytes = storage.freeBytes,
+                        size = 80.dp
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text("Optimize", style = MaterialTheme.typography.labelSmall)
+                        StatRow("Used Space", Formatters.formatBytes(storage.usedBytes))
+                        StatRow("Free Space", Formatters.formatBytes(storage.freeBytes))
+                        StatRow("Total Space", Formatters.formatBytes(storage.totalBytes))
                     }
                 }
             }
         }
 
-        // Bento Grid Row 2: Simultaneous Wi-Fi & Mobile Data
+        // Fixed Network Card Row
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 TelemetryCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(130.dp),
+                    borderColor = silverBorder,
                     onClick = { onNavigateTab(2) }
                 ) {
                     Row(
@@ -320,13 +368,13 @@ fun OverviewScreen(
                         Text(
                             text = "WI-FI",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SelfTrackColors.WifiCyan,
+                            color = goodSignal,
                             fontWeight = FontWeight.Bold
                         )
                         Icon(
                             imageVector = Icons.Rounded.Wifi,
                             contentDescription = null,
-                            tint = if (net.wifiActive) SelfTrackColors.WifiCyan else MaterialTheme.colorScheme.outline,
+                            tint = if (net.wifiActive) goodSignal else MaterialTheme.colorScheme.outline,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -334,8 +382,8 @@ fun OverviewScreen(
                     Text(
                         text = if (net.wifiActive) Formatters.formatSpeed(net.wifiTotalBytesPerSec) else "Off",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (net.wifiActive) SelfTrackColors.WifiCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Bold,
+                        color = if (net.wifiActive) goodSignal else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = net.wifiSsid,
@@ -343,16 +391,13 @@ fun OverviewScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Used: ${Formatters.formatBytes(state.totalWifiRxBytes + state.totalWifiTxBytes)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
                 TelemetryCard(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(130.dp),
+                    borderColor = silverBorder,
                     onClick = { onNavigateTab(2) }
                 ) {
                     Row(
@@ -361,15 +406,15 @@ fun OverviewScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "MOBILE SIM",
+                            text = "MOBILE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = SelfTrackColors.MobileViolet,
+                            color = goodSignal,
                             fontWeight = FontWeight.Bold
                         )
                         Icon(
                             imageVector = Icons.Rounded.SimCard,
                             contentDescription = null,
-                            tint = if (net.mobileActive) SelfTrackColors.MobileViolet else MaterialTheme.colorScheme.outline,
+                            tint = if (net.mobileActive) goodSignal else MaterialTheme.colorScheme.outline,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -377,65 +422,42 @@ fun OverviewScreen(
                     Text(
                         text = if (net.mobileActive) Formatters.formatSpeed(net.mobileTotalBytesPerSec) else "Standby",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (net.mobileActive) SelfTrackColors.MobileViolet else MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Bold,
+                        color = if (net.mobileActive) goodSignal else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "${net.mobileSimLabel} (${net.mobileNetworkType})",
+                        text = net.mobileSimLabel,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Used: ${Formatters.formatBytes(state.totalMobileRxBytes + state.totalMobileTxBytes)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
         }
 
-        // Live 1s Network Graph (Wi-Fi & Mobile Simultaneous)
+        // Live Network Chart
         item {
             val points = state.liveNetworkSeries.takeLast(60)
-            TelemetryCard(onClick = { onNavigateTab(2) }) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Simultaneous Network (Live 1s)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (net.wifiActive && net.mobileActive) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = SelfTrackColors.MintTeal.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "DUAL ACTIVE",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = SelfTrackColors.MintTeal,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
+            TelemetryCard(
+                borderColor = silverBorder,
+                onClick = { onNavigateTab(2) }
+            ) {
+                Text(
+                    text = "Network Usage (Live 1s)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 MultiSeriesLineChart(
                     seriesList = listOf(
                         ChartSeries(
                             label = "Wi-Fi",
-                            color = SelfTrackColors.WifiCyan,
+                            color = goodSignal,
                             values = points.map { it.wifiTotalBytesPerSec / 1024f }
                         ),
                         ChartSeries(
                             label = "Mobile",
-                            color = SelfTrackColors.MobileViolet,
+                            color = MaterialTheme.colorScheme.secondary,
                             values = points.map { it.mobileTotalBytesPerSec / 1024f }
                         )
                     ),
@@ -445,50 +467,27 @@ fun OverviewScreen(
                     },
                     startLabel = points.firstOrNull()?.let { Formatters.formatTimeSec(it.timestampMs) } ?: "-60s",
                     endLabel = "Now",
-                    chartHeight = 128.dp,
+                    chartHeight = 120.dp,
                     forcedMinY = 0f
                 )
             }
         }
 
-        // Live 1s Battery Power/Current Graph
+        // System Load Card
         item {
-            val batPoints = state.liveBatterySeries.takeLast(60)
-            TelemetryCard(onClick = { onNavigateTab(1) }) {
-                Text(
-                    text = "Battery Charge / Drain Flow (Live 1s)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                MultiSeriesLineChart(
-                    seriesList = listOf(
-                        ChartSeries(
-                            label = "Current",
-                            color = if (bat.isCharging) SelfTrackColors.ChargeGreen else SelfTrackColors.DrainAmber,
-                            values = batPoints.map { it.currentMa }
-                        )
-                    ),
-                    yFormatter = { "${it.toInt()} mA" },
-                    startLabel = batPoints.firstOrNull()?.let { Formatters.formatTimeSec(it.timestampMs) } ?: "-60s",
-                    endLabel = "Now",
-                    chartHeight = 120.dp
-                )
-            }
-        }
-
-        // Device Usage Snapshot Card
-        item {
-            TelemetryCard(onClick = { onNavigateTab(3) }) {
+            TelemetryCard(
+                borderColor = silverBorder,
+                onClick = { onNavigateTab(3) }
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.Smartphone,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = goodSignal
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Device Usage & System Load",
+                        text = "System Load & Uptime",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -503,35 +502,27 @@ fun OverviewScreen(
                     StatColumn("Unlocks", "${dev.unlocksToday}")
                     StatColumn("Deep Sleep", "${dev.deepSleepPercent}%")
                 }
-                Spacer(modifier = Modifier.height(12.dp))
-                val ramRatio = (dev.ramUsedMb.toFloat() / dev.ramTotalMb.coerceAtLeast(1L)).coerceIn(0f, 1f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Memory,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("RAM", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Text(
-                        text = "${dev.ramUsedMb} / ${dev.ramTotalMb} MB (${(ramRatio * 100).toInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                UsageShareBar(
-                    fraction = ramRatio,
-                    color = if (ramRatio > 0.85f) SelfTrackColors.HotCoral else MaterialTheme.colorScheme.primary
-                )
             }
         }
+    }
+}
+
+@Composable
+private fun StatRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 

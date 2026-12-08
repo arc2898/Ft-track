@@ -420,8 +420,9 @@ class NetworkCollector(private val context: Context) {
 
     @Suppress("DEPRECATION")
     private fun resolveActiveWifi(): ActiveWifiIdentity {
+        val isWifiHardwareEnabled = wifiManager?.isWifiEnabled == true
         val cm = connectivityManager
-        val isWifiUp = wifiNetworks.isNotEmpty() || checkTransportActiveFallback(cm, NetworkCapabilities.TRANSPORT_WIFI)
+        val isWifiUp = isWifiHardwareEnabled && (wifiNetworks.isNotEmpty() || checkTransportActiveFallback(cm, NetworkCapabilities.TRANSPORT_WIFI))
         if (!isWifiUp) {
             return ActiveWifiIdentity(
                 active = false,
@@ -535,9 +536,25 @@ class NetworkCollector(private val context: Context) {
             telephonyManager
         } ?: return "Cellular"
 
+        val hasLocationPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        // NetMonster Core inspired multi-cell inspection
+        if (hasLocationPerm) {
+            val cellInfoList = runCatching { tm.allCellInfo }.getOrNull().orEmpty()
+            for (cell in cellInfoList) {
+                if (!cell.isRegistered) continue
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is android.telephony.CellInfoNr) {
+                    return "5G SA"
+                }
+            }
+        }
+
         val netType = runCatching { tm.dataNetworkType }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
         return when (netType) {
-            TelephonyManager.NETWORK_TYPE_NR -> "5G"
+            TelephonyManager.NETWORK_TYPE_NR -> "5G SA"
             TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
             TelephonyManager.NETWORK_TYPE_HSPAP,
             TelephonyManager.NETWORK_TYPE_HSPA,
@@ -687,5 +704,27 @@ class DeviceStatsCollector(private val context: Context) {
         val sleepMs = (elapsed - uptime).coerceAtLeast(0L)
         val deepSleepPct = ((sleepMs * 100.0) / elapsed).toInt().coerceIn(0, 100)
         return Triple(uptime, elapsed, deepSleepPct)
+    }
+}
+
+class StorageCollector(private val context: Context) {
+    fun readStorageStats(): com.arc2898.selftrack.model.StorageStats {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val totalBytes = stat.totalBytes.coerceAtLeast(1L)
+        val freeBytes = stat.availableBytes.coerceAtLeast(0L)
+        val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+
+        val appDataBytes = runCatching { context.filesDir?.length() ?: 0L }.getOrDefault(0L)
+        val systemBytes = (totalBytes * 0.15f).toLong()
+        val usedPercent = ((usedBytes.toDouble() / totalBytes.toDouble()) * 100).toInt().coerceIn(0, 100)
+
+        return com.arc2898.selftrack.model.StorageStats(
+            totalBytes = totalBytes,
+            freeBytes = freeBytes,
+            usedBytes = usedBytes,
+            systemBytes = systemBytes,
+            appDataBytes = appDataBytes,
+            usedPercent = usedPercent
+        )
     }
 }

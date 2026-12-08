@@ -62,11 +62,14 @@ class SelfTrackMonitorService : Service() {
         }
 
         val state = engine.uiState.value
+        val totalDataToday = state.totalWifiRxBytes + state.totalWifiTxBytes + state.totalMobileRxBytes + state.totalMobileTxBytes
         val notification = NotificationHelper.buildMonitorNotification(
             this,
             state.battery,
             state.network,
-            state.settings.showSpeedInNotification
+            state.settings,
+            state.storage.usedPercent,
+            totalDataToday
         )
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -89,11 +92,14 @@ class SelfTrackMonitorService : Service() {
                     val now = System.currentTimeMillis()
                     if (now - lastNotifyMs >= 2000L && ui.isMonitoring) {
                         lastNotifyMs = now
+                        val uiDataToday = ui.totalWifiRxBytes + ui.totalWifiTxBytes + ui.totalMobileRxBytes + ui.totalMobileTxBytes
                         val updated = NotificationHelper.buildMonitorNotification(
                             this@SelfTrackMonitorService,
                             ui.battery,
                             ui.network,
-                            ui.settings.showSpeedInNotification
+                            ui.settings,
+                            ui.storage.usedPercent,
+                            uiDataToday
                         )
                         nm?.notify(NotificationHelper.MONITOR_NOTIFICATION_ID, updated)
                     }
