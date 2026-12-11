@@ -15,42 +15,37 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.arc2898.selftrack.model.TelemetryUiState
+import com.arc2898.selftrack.ui.components.StorageDonutChart
 import com.arc2898.selftrack.ui.components.TelemetryCard
 import com.arc2898.selftrack.ui.components.UsageShareBar
-import com.arc2898.selftrack.ui.theme.SelfTrackColors
+import com.arc2898.selftrack.ui.theme.LocalSignalColors
 import com.arc2898.selftrack.util.Formatters
-import java.util.Locale
 
 @Composable
 fun DeviceScreen(
     state: TelemetryUiState,
     contentPadding: PaddingValues,
-    onRequestLocationAndPhone: () -> Unit,
-    onRequestNotifications: () -> Unit,
-    onRequestBatteryOptIgnore: () -> Unit,
-    onOpenUsageAccess: () -> Unit,
     onExportReport: () -> Unit
 ) {
     val dev = state.deviceUsage
-    val perms = state.permissions
+    val storage = state.storage
+
+    val goodSignal = LocalSignalColors.current.goodSignal
+    val silverBorder = LocalSignalColors.current.silverBorder
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -66,7 +61,7 @@ fun DeviceScreen(
             Text(
                 text = "Device Telemetry",
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.ExtraBold
+                fontWeight = FontWeight.Bold
             )
             Text(
                 text = "${Build.MANUFACTURER} ${Build.MODEL} • Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
@@ -75,14 +70,60 @@ fun DeviceScreen(
             )
         }
 
+        // Full Storage Breakdown Card
+        item {
+            TelemetryCard(borderColor = silverBorder) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Storage,
+                        contentDescription = null,
+                        tint = goodSignal
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Storage Telemetry Breakdown",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    StorageDonutChart(
+                        usedBytes = storage.usedBytes,
+                        freeBytes = storage.freeBytes,
+                        systemBytes = storage.systemBytes,
+                        size = 110.dp
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DetailStatRow("Used Space", Formatters.formatBytes(storage.usedBytes))
+                        DetailStatRow("Free Space", Formatters.formatBytes(storage.freeBytes))
+                        DetailStatRow("System Estimated", Formatters.formatBytes(storage.systemBytes))
+                        DetailStatRow("Total Storage", Formatters.formatBytes(storage.totalBytes))
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                val storFrac = (storage.usedBytes.toFloat() / storage.totalBytes.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                UsageShareBar(fraction = storFrac, color = goodSignal)
+            }
+        }
+
         // Screen & System Usage Card
         item {
-            TelemetryCard {
+            TelemetryCard(borderColor = silverBorder) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = Icons.Rounded.Smartphone,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = goodSignal
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -130,73 +171,7 @@ fun DeviceScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(5.dp))
-                UsageShareBar(fraction = ramRatio, color = MaterialTheme.colorScheme.primary)
-
-                Spacer(modifier = Modifier.height(12.dp))
-                // Storage bar
-                val storRatio = (dev.storageUsedGb / dev.storageTotalGb.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Internal Storage", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Text(
-                        text = "${String.format(Locale.US, "%.1f", dev.storageUsedGb)} / ${String.format(Locale.US, "%.1f", dev.storageTotalGb)} GB",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(5.dp))
-                UsageShareBar(fraction = storRatio, color = SelfTrackColors.MintTeal)
-            }
-        }
-
-        // Permissions Center
-        item {
-            TelemetryCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Security,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Telemetry Permissions",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                PermissionRow(
-                    title = "Location (Wi-Fi-to-Wi-Fi SSID)",
-                    granted = perms.fineLocationGranted,
-                    onGrant = onRequestLocationAndPhone
-                )
-                PermissionRow(
-                    title = "Phone State (SIM-to-SIM & 5G/4G)",
-                    granted = perms.phoneStateGranted,
-                    onGrant = onRequestLocationAndPhone
-                )
-                PermissionRow(
-                    title = "Notifications (Live & Health Alerts)",
-                    granted = perms.notificationsGranted,
-                    onGrant = onRequestNotifications
-                )
-                PermissionRow(
-                    title = "Ignore Battery Optimizations (24/7)",
-                    granted = perms.ignoringBatteryOptimizations,
-                    onGrant = onRequestBatteryOptIgnore
-                )
-                PermissionRow(
-                    title = "Usage Access (Per-App Stats)",
-                    granted = perms.usageAccessGranted,
-                    onGrant = onOpenUsageAccess
-                )
+                UsageShareBar(fraction = ramRatio, color = goodSignal)
             }
         }
 
@@ -205,13 +180,32 @@ fun DeviceScreen(
             FilledTonalButton(
                 onClick = onExportReport,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Rounded.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Export Full Device Telemetry Report")
             }
         }
+    }
+}
+
+@Composable
+private fun DetailStatRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
@@ -228,50 +222,5 @@ private fun InfoStat(label: String, value: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun PermissionRow(
-    title: String,
-    granted: Boolean,
-    onGrant: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-        ) {
-            Icon(
-                imageVector = if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                contentDescription = null,
-                tint = if (granted) SelfTrackColors.ChargeGreen else MaterialTheme.colorScheme.outline,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium
-            )
-        }
-        if (granted) {
-            Text(
-                text = "Granted",
-                style = MaterialTheme.typography.labelSmall,
-                color = SelfTrackColors.ChargeGreen,
-                fontWeight = FontWeight.Bold
-            )
-        } else {
-            TextButton(onClick = onGrant) {
-                Text("Grant")
-            }
-        }
     }
 }

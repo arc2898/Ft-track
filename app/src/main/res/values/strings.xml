@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Self Track</string>
+    <string name="app_name">FT-track</string>
     <string name="channel_monitor_name">Live Telemetry Monitor</string>
     <string name="channel_monitor_desc">Ongoing 1-second monitoring of battery health, charging/draining, and Wi-Fi/SIM network usage</string>
     <string name="channel_alerts_name">Battery &amp; Health Alerts</string>

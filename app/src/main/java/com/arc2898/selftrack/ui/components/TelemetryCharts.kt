@@ -109,7 +109,7 @@ fun LivePulseBadge(
         border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -123,7 +123,10 @@ fun LivePulseBadge(
                 text = if (isMonitoring) "LIVE • 1s" else "PAUSED",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = badgeColor
+                color = badgeColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
             )
         }
     }
@@ -481,5 +484,69 @@ fun UsageShareBar(
                 .clip(RoundedCornerShape(999.dp))
                 .background(color)
         )
+    }
+}
+
+@Composable
+fun StorageDonutChart(
+    usedBytes: Long,
+    freeBytes: Long,
+    systemBytes: Long = 0L,
+    modifier: Modifier = Modifier,
+    size: Dp = 100.dp
+) {
+    val total = (usedBytes + freeBytes).coerceAtLeast(1L).toFloat()
+    val usedAngle = (usedBytes / total) * 360f
+    val freeAngle = (freeBytes / total) * 360f
+
+    val goodColor = com.arc2898.selftrack.ui.theme.LocalSignalColors.current.goodSignal
+    val badColor = com.arc2898.selftrack.ui.theme.LocalSignalColors.current.badSignal
+
+    Box(
+        modifier = modifier.size(size),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeW = 12.dp.toPx()
+            val inset = strokeW / 2f
+            val arcSize = Size(this.size.width - strokeW, this.size.height - strokeW)
+
+            // Used space arc (bad signal color) - rendered clockwise from top to cover the RIGHT side
+            drawArc(
+                color = badColor,
+                startAngle = -90f,
+                sweepAngle = usedAngle,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+            )
+
+            // Free space arc (good signal color) - rendered on the LEFT side
+            drawArc(
+                color = goodColor,
+                startAngle = -90f + usedAngle,
+                sweepAngle = freeAngle,
+                useCenter = false,
+                topLeft = Offset(inset, inset),
+                size = arcSize,
+                style = Stroke(width = strokeW, cap = StrokeCap.Round)
+            )
+        }
+
+        val pct = ((usedBytes.toDouble() / total.toDouble()) * 100).toInt().coerceIn(0, 100)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "$pct%",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Used",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

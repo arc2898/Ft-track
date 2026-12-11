@@ -187,6 +187,15 @@ data class DeviceUsageSnapshot(
     val isPowerSaveMode: Boolean = false
 )
 
+data class StorageStats(
+    val totalBytes: Long = 0L,
+    val freeBytes: Long = 0L,
+    val usedBytes: Long = 0L,
+    val systemBytes: Long = 0L,
+    val appDataBytes: Long = 0L,
+    val usedPercent: Int = 0
+)
+
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
@@ -206,6 +215,10 @@ data class SelfTrackSettings(
     val monitoringEnabled: Boolean = true,
     val startOnBoot: Boolean = true,
     val showSpeedInNotification: Boolean = true,
+    val notifyShowTemp: Boolean = true,
+    val notifyShowStorage: Boolean = true,
+    val notifyShowDataToday: Boolean = true,
+    val notifyShowRadioType: Boolean = true,
     val chargeTargetAlertEnabled: Boolean = true,
     val chargeTargetPercent: Int = 85,
     val overheatAlertEnabled: Boolean = true,
@@ -246,6 +259,7 @@ data class TelemetryUiState(
     val totalMobileTxBytes: Long = 0L,
     val appUsageList: List<AppUsageItem> = emptyList(),
     val deviceUsage: DeviceUsageSnapshot = DeviceUsageSnapshot(),
+    val storage: StorageStats = StorageStats(),
     val settings: SelfTrackSettings = SelfTrackSettings(),
     val permissions: PermissionStatus = PermissionStatus(),
     val selectedBatteryRange: TimeRange = TimeRange.LIVE_1S,

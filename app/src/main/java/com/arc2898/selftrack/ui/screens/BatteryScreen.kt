@@ -47,7 +47,7 @@ import com.arc2898.selftrack.ui.components.LivePulseBadge
 import com.arc2898.selftrack.ui.components.MultiSeriesLineChart
 import com.arc2898.selftrack.ui.components.SegmentedPillRow
 import com.arc2898.selftrack.ui.components.TelemetryCard
-import com.arc2898.selftrack.ui.theme.SelfTrackColors
+import com.arc2898.selftrack.ui.theme.LocalSignalColors
 import com.arc2898.selftrack.util.Formatters
 import com.arc2898.selftrack.util.SystemActionsHelper
 import java.util.Locale
@@ -72,18 +72,11 @@ fun BatteryScreen(
         state.historyBatterySeries
     }
 
-    val stateColor = when {
-        bat.isCharging -> SelfTrackColors.ChargeGreen
-        bat.level <= 20 -> SelfTrackColors.HotCoral
-        else -> SelfTrackColors.DrainAmber
-    }
+    val goodSignal = LocalSignalColors.current.goodSignal
+    val badSignal = LocalSignalColors.current.badSignal
+    val silverBorder = LocalSignalColors.current.silverBorder
 
-    val healthColor = when {
-        health.score >= 85 -> SelfTrackColors.ChargeGreen
-        health.score >= 70 -> SelfTrackColors.MintTeal
-        health.score >= 50 -> SelfTrackColors.DrainAmber
-        else -> SelfTrackColors.HotCoral
-    }
+    val stateColor = if (bat.isCharging) goodSignal else if (bat.level <= 20) badSignal else goodSignal
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -95,11 +88,11 @@ fun BatteryScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Live Battery Hero Card
+        // Live Battery Card
         item {
             TelemetryCard(
-                containerColor = stateColor.copy(alpha = 0.09f),
-                borderColor = stateColor.copy(alpha = 0.3f)
+                containerColor = MaterialTheme.colorScheme.surface,
+                borderColor = silverBorder
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -118,7 +111,7 @@ fun BatteryScreen(
                             Text(
                                 text = "${bat.level}% • ${bat.statusText}",
                                 style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 color = stateColor
                             )
                             Text(
@@ -142,24 +135,6 @@ fun BatteryScreen(
                     MetricBlock("Voltage", "${String.format(Locale.US, "%.2f", bat.voltageMv / 1000f)} V")
                     MetricBlock("Temp", Formatters.formatTempC(bat.tempC))
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                val rateLabel = if (bat.isCharging) {
-                    "+${String.format(Locale.US, "%.1f", abs(health.ratePercentPerHour))}%/hr charge"
-                } else {
-                    "-${String.format(Locale.US, "%.1f", abs(health.ratePercentPerHour))}%/hr drain"
-                }
-                val etaLabel = if (health.estimatedTimeRemainingMs > 0L) {
-                    val verb = if (bat.isCharging) "Est. full in" else "Est. remaining"
-                    "$verb ${Formatters.formatDurationCompact(health.estimatedTimeRemainingMs)}"
-                } else {
-                    "Calibrating runtime estimate..."
-                }
-                Text(
-                    text = "$rateLabel • $etaLabel",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
             }
         }
 
@@ -174,11 +149,11 @@ fun BatteryScreen(
             )
         }
 
-        // Battery Level Graph
+        // Fixed Battery Level Graph
         item {
             val startTs = series.firstOrNull()?.timestampMs
             val endTs = series.lastOrNull()?.timestampMs
-            TelemetryCard {
+            TelemetryCard(borderColor = silverBorder) {
                 Text(
                     text = "Battery Level (${state.selectedBatteryRange.label})",
                     style = MaterialTheme.typography.titleSmall,
@@ -205,13 +180,13 @@ fun BatteryScreen(
             }
         }
 
-        // Battery Current (mA) & Temperature (°C) Graphs
+        // Fixed Battery Current & Temperature Graphs
         item {
             val startTs = series.firstOrNull()?.timestampMs
             val endTs = series.lastOrNull()?.timestampMs
-            TelemetryCard {
+            TelemetryCard(borderColor = silverBorder) {
                 Text(
-                    text = "Charging / Draining Current & Temperature",
+                    text = "Current & Temperature",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -220,35 +195,21 @@ fun BatteryScreen(
                     seriesList = listOf(
                         ChartSeries(
                             label = "Current",
-                            color = SelfTrackColors.WifiCyan,
+                            color = goodSignal,
                             values = series.map { it.currentMa }
                         )
                     ),
                     yFormatter = { "${it.toInt()} mA" },
                     startLabel = startTs?.let { Formatters.formatTimeSec(it) } ?: "--",
                     endLabel = endTs?.let { Formatters.formatTimeSec(it) } ?: "Now",
-                    chartHeight = 132.dp
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                MultiSeriesLineChart(
-                    seriesList = listOf(
-                        ChartSeries(
-                            label = "Temp",
-                            color = SelfTrackColors.HotCoral,
-                            values = series.map { it.tempC }
-                        )
-                    ),
-                    yFormatter = { String.format(Locale.US, "%.1f°C", it) },
-                    startLabel = startTs?.let { Formatters.formatTimeSec(it) } ?: "--",
-                    endLabel = endTs?.let { Formatters.formatTimeSec(it) } ?: "Now",
-                    chartHeight = 116.dp
+                    chartHeight = 120.dp
                 )
             }
         }
 
-        // Battery Health & Optimization Engine
+        // Battery Health Card
         item {
-            TelemetryCard {
+            TelemetryCard(borderColor = silverBorder) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -256,12 +217,12 @@ fun BatteryScreen(
                     HealthScoreRing(
                         score = health.score,
                         label = health.grade.label,
-                        ringColor = healthColor
+                        ringColor = goodSignal
                     )
                     Spacer(modifier = Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Battery Health & Optimizer",
+                            text = "Battery Health",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -270,211 +231,8 @@ fun BatteryScreen(
                             text = "Est. Capacity: ${health.estimatedCapacityMah} / ${health.designCapacityMah} mAh (${health.capacityRetentionPercent}%)",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        Text(
-                            text = "Thermal Stress Today: ${health.thermalStressMinutesToday}m • Fast Charge: ${health.fastChargeMinutesToday}m",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = onOptimizeNow,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoFixHigh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Optimize Battery Now")
-                        }
                     }
                 }
-
-                if (state.optimizerSummaryMessage != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = state.optimizerSummaryMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = onDismissMessage) {
-                                Text("OK")
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "Live Diagnostic Checks",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                health.diagnosticChecks.forEach { check ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (check.isOptimal) Icons.Rounded.CheckCircle else Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = if (check.isOptimal) SelfTrackColors.ChargeGreen else SelfTrackColors.DrainAmber,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = check.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = check.detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                if (health.recommendations.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Optimization Actions",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    health.recommendations.forEach { rec ->
-                        val badgeColor = when (rec.severity) {
-                            ActionSeverity.WARNING -> SelfTrackColors.HotCoral
-                            ActionSeverity.SUGGESTION -> SelfTrackColors.DrainAmber
-                            ActionSeverity.INFO -> MaterialTheme.colorScheme.primary
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 4.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            color = badgeColor.copy(alpha = 0.09f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = rec.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeColor
-                                    )
-                                    Text(
-                                        text = rec.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                TextButton(
-                                    onClick = {
-                                        if (rec.actionType == SystemActionType.ENABLE_CHARGE_LIMIT) {
-                                            onUpdateSettings { it.copy(chargeTargetAlertEnabled = true) }
-                                        } else {
-                                            SystemActionsHelper.openSystemAction(context, rec.actionType)
-                                        }
-                                    }
-                                ) {
-                                    Text("Fix")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Smart Charge Limit Alert (${cfg.chargeTargetPercent}%)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Notify when charging reaches target % to reduce wear",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = cfg.chargeTargetAlertEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateSettings { it.copy(chargeTargetAlertEnabled = enabled) }
-                        }
-                    )
-                }
-                if (cfg.chargeTargetAlertEnabled) {
-                    Slider(
-                        value = cfg.chargeTargetPercent.toFloat(),
-                        onValueChange = { v ->
-                            onUpdateSettings { it.copy(chargeTargetPercent = v.toInt()) }
-                        },
-                        valueRange = 70f..100f,
-                        steps = 5
-                    )
-                }
-            }
-        }
-
-        // Charge & Drain Sessions History
-        item {
-            Text(
-                text = "Recent Charging & Draining Sessions",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-
-        if (state.batterySessions.isEmpty()) {
-            item {
-                TelemetryCard {
-                    Text(
-                        text = "Sessions will appear here automatically as your device charges and drains.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        } else {
-            items(state.batterySessions.take(15), key = { it.id }) { session ->
-                BatterySessionRow(session)
             }
         }
     }
@@ -493,50 +251,5 @@ private fun MetricBlock(label: String, value: String) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-    }
-}
-
-@Composable
-private fun BatterySessionRow(session: BatterySession) {
-    val accent = if (session.isCharging) SelfTrackColors.ChargeGreen else SelfTrackColors.DrainAmber
-    val deltaStr = if (session.deltaPercent >= 0) "+${session.deltaPercent}%" else "${session.deltaPercent}%"
-    TelemetryCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (session.isCharging) "Charged (${session.plugType.label})" else "Discharged",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
-                )
-                Text(
-                    text = "${Formatters.formatDateTime(session.startTimeMs)} • Duration ${Formatters.formatDurationCompact(session.durationMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Avg ${Formatters.formatPowerWatts(session.avgPowerWatts)} • Peak ${Formatters.formatTempC(session.peakTempC)} • SOT ${Formatters.formatDurationCompact(session.screenOnDuringSessionMs)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${session.startLevel}% → ${session.endLevel}%",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = deltaStr,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
-                )
-            }
-        }
     }
 }

@@ -58,7 +58,7 @@ fun AboutScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("About Self Track", fontWeight = FontWeight.Bold) },
+            title = { Text("About FT-track", fontWeight = FontWeight.Bold) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -97,12 +97,12 @@ fun AboutScreen(
                         Spacer(modifier = Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Self Track",
+                                text = "FT-track",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Version 1.0 • Android 8.0+ (Oreo & above)",
+                                text = "Version 3.1 • Android 8.0+ (Oreo & above)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -198,7 +198,7 @@ fun AboutScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Self Track is free and open-source software. Inspect the source code, report issues, or contribute on GitHub:",
+                        text = "FT-track is free and open-source software. Inspect the source code, report issues, or contribute on GitHub:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -248,7 +248,7 @@ fun AboutScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "How Self Track Works",
+                            text = "How FT-track Works",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
