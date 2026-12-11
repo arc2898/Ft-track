@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icon.png" alt="FT-track Icon" width="128" height="128" />
+<img src="docs/icon.png" alt="FT-track Icon" width="128" height="128" />
 
 # FT-track
 
