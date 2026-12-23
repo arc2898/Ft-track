@@ -49,6 +49,8 @@ class SelfTrackEngine(context: Context) {
     private var initialLoadJob: Job? = null
     @Volatile private var clearingData = false
     @Volatile private var dataGeneration = 0L
+    @Volatile private var clearingData = false
+    @Volatile private var dataGeneration = 0L
 
     val db = SelfTrackDatabaseHelper(appContext)
     val prefs = PreferencesStore(appContext)
@@ -128,25 +130,32 @@ class SelfTrackEngine(context: Context) {
 
     private fun loadInitialDataAsync() {
         initialLoadJob = scope.launch(Dispatchers.IO) {
+            val loadGeneration = dataGeneration
             val today = Formatters.dayKey()
-            currentDailyStats = db.getOrCreateDailyDeviceStats(today)
-            cachedSessions = db.getRecentBatterySessions(30)
-            refreshNetworkBreakdownFromDbLocked()
-            refreshHistorySeriesLocked()
+            val dailySnapshot = db.getOrCreateDailyDeviceStats(today)
+            val sessionSnapshot = db.getRecentBatterySessions(30)
             val perms = PermissionChecker.check(appContext)
             val appUsage = if (perms.usageAccessGranted) networkCollector.queryTodayAppUsage() else emptyList()
             val tetheringBytes = if (perms.usageAccessGranted) {
                 networkCollector.queryTetheringUsage(NetworkRange.TODAY)
             } else null
-            _uiState.value = _uiState.value.copy(
-                batterySessions = cachedSessions,
-                appUsageList = appUsage,
-                permissions = perms,
-                tetheringUsageBytes = tetheringBytes ?: 0L,
-                tetheringUsageAvailable = tetheringBytes != null,
-                tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
-            )
-            if (!isRunning) sampleOnce()
+
+            synchronized(this@SelfTrackEngine) {
+                if (loadGeneration != dataGeneration || clearingData) return@synchronized
+                currentDailyStats = dailySnapshot
+                cachedSessions = sessionSnapshot
+                refreshNetworkBreakdownFromDbLocked()
+                refreshHistorySeriesLocked()
+                _uiState.value = _uiState.value.copy(
+                    batterySessions = cachedSessions,
+                    appUsageList = appUsage,
+                    permissions = perms,
+                    tetheringUsageBytes = tetheringBytes ?: 0L,
+                    tetheringUsageAvailable = tetheringBytes != null,
+                    tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
+                )
+                if (!isRunning) sampleOnce()
+            }
         }
     }
 
@@ -179,8 +188,9 @@ class SelfTrackEngine(context: Context) {
         loopJob = null
         networkCollector.stop()
         lastSampleElapsedRealtimeMs = 0L
+        val flushGeneration = dataGeneration
         scope.launch(Dispatchers.IO) {
-            flushAllToDb()
+            flushAllToDb(flushGeneration)
         }
         _uiState.value = _uiState.value.copy(isMonitoring = false)
     }
@@ -204,39 +214,58 @@ class SelfTrackEngine(context: Context) {
 
     fun refreshPermissionsAndUsage() {
         scope.launch(Dispatchers.IO) {
+            val refreshGeneration = dataGeneration
             val perms = PermissionChecker.check(appContext)
             val apps = if (perms.usageAccessGranted) networkCollector.queryTodayAppUsage() else emptyList()
             val tetheringBytes = if (perms.usageAccessGranted) {
                 networkCollector.queryTetheringUsage(_uiState.value.selectedNetworkBreakdownRange)
             } else null
-            _uiState.value = _uiState.value.copy(
-                permissions = perms,
-                appUsageList = apps,
-                tetheringUsageBytes = tetheringBytes ?: 0L,
-                tetheringUsageAvailable = tetheringBytes != null,
-                tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
-            )
+            if (refreshGeneration == dataGeneration && !clearingData) {
+                _uiState.value = _uiState.value.copy(
+                    permissions = perms,
+                    appUsageList = apps,
+                    tetheringUsageBytes = tetheringBytes ?: 0L,
+                    tetheringUsageAvailable = tetheringBytes != null,
+                    tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
+                )
+            }
         }
     }
 
     fun selectBatteryRange(range: TimeRange) {
         _uiState.value = _uiState.value.copy(selectedBatteryRange = range)
+        val generation = dataGeneration
         scope.launch(Dispatchers.IO) {
-            refreshHistorySeriesLocked()
+            val history = if (range == TimeRange.LIVE_1S) emptyList()
+            else db.queryTelemetryHistory(System.currentTimeMillis() - rangeDurationMs(range)).first
+            synchronized(this@SelfTrackEngine) {
+                if (generation == dataGeneration && !clearingData) {
+                    _uiState.value = _uiState.value.copy(historyBatterySeries = history)
+                }
+            }
         }
     }
 
     fun selectNetworkTimeRange(range: TimeRange) {
         _uiState.value = _uiState.value.copy(selectedNetworkTimeRange = range)
+        val generation = dataGeneration
         scope.launch(Dispatchers.IO) {
-            refreshHistorySeriesLocked()
+            val history = if (range == TimeRange.LIVE_1S) emptyList()
+            else db.queryTelemetryHistory(System.currentTimeMillis() - rangeDurationMs(range)).second
+            synchronized(this@SelfTrackEngine) {
+                if (generation == dataGeneration && !clearingData) {
+                    _uiState.value = _uiState.value.copy(historyNetworkSeries = history)
+                }
+            }
         }
     }
 
     fun selectNetworkBreakdownRange(range: NetworkRange) {
         _uiState.value = _uiState.value.copy(selectedNetworkBreakdownRange = range)
+        val generation = dataGeneration
         scope.launch(Dispatchers.IO) {
             persistenceMutex.withLock {
+                if (generation != dataGeneration || clearingData) return@withLock
                 flushPendingNetworkDeltasLocked()
                 refreshNetworkBreakdownFromDbLocked()
                 publishMergedNetworkLists()
@@ -274,38 +303,52 @@ class SelfTrackEngine(context: Context) {
         _uiState.value = _uiState.value.copy(optimizerSummaryMessage = null)
     }
 
+    @Synchronized
     fun clearAllTelemetryData() {
+        clearingData = true
+        dataGeneration += 1L
+        val clearGeneration = dataGeneration
         scope.launch(Dispatchers.IO) {
-            persistenceMutex.withLock {
-                synchronized(this@SelfTrackEngine) {
-                    synchronized(networkDeltaLock) {
-                        pendingWifiDeltas.clear()
-                        pendingSimDeltas.clear()
+            try {
+                persistenceMutex.withLock {
+                    if (clearGeneration != dataGeneration) return@withLock
+                    synchronized(this@SelfTrackEngine) {
+                        if (clearGeneration != dataGeneration) return@synchronized
+                        synchronized(networkDeltaLock) {
+                            pendingWifiDeltas.clear()
+                            pendingSimDeltas.clear()
+                        }
+                        synchronized(liveBatteryBuffer) { liveBatteryBuffer.clear() }
+                        synchronized(liveNetworkBuffer) { liveNetworkBuffer.clear() }
+                        activeBatterySession = null
+                        currentDailyStats = DailyDeviceStats(dayKey = Formatters.dayKey())
+                        lastSampleElapsedRealtimeMs = SystemClock.elapsedRealtime()
+                        currentScreenSessionStartMs = System.currentTimeMillis()
+                        networkCollector.resetTetheringUsageBaseline()
+                        db.clearAllData()
+                        cachedSessions = emptyList()
+                        cachedWifiFromDb = emptyList()
+                        cachedSimFromDb = emptyList()
+                        _uiState.value = _uiState.value.copy(
+                            liveBatterySeries = emptyList(),
+                            historyBatterySeries = emptyList(),
+                            liveNetworkSeries = emptyList(),
+                            historyNetworkSeries = emptyList(),
+                            batterySessions = emptyList(),
+                            wifiUsageList = emptyList(),
+                            simUsageList = emptyList(),
+                            tetheringUsageBytes = 0L,
+                            tetheringUsageAvailable = false,
+                            totalWifiRxBytes = 0L,
+                            totalWifiTxBytes = 0L,
+                            totalMobileRxBytes = 0L,
+                            totalMobileTxBytes = 0L
+                        )
                     }
-                    synchronized(liveBatteryBuffer) { liveBatteryBuffer.clear() }
-                    synchronized(liveNetworkBuffer) { liveNetworkBuffer.clear() }
-                    activeBatterySession = null
-                    currentDailyStats = DailyDeviceStats(dayKey = Formatters.dayKey())
-                    networkCollector.resetTetheringUsageBaseline()
-                    db.clearAllData()
-                    cachedSessions = emptyList()
-                    cachedWifiFromDb = emptyList()
-                    cachedSimFromDb = emptyList()
-                    _uiState.value = _uiState.value.copy(
-                        liveBatterySeries = emptyList(),
-                        historyBatterySeries = emptyList(),
-                        liveNetworkSeries = emptyList(),
-                        historyNetworkSeries = emptyList(),
-                        batterySessions = emptyList(),
-                        wifiUsageList = emptyList(),
-                        simUsageList = emptyList(),
-                        tetheringUsageBytes = 0L,
-                        tetheringUsageAvailable = false,
-                        totalWifiRxBytes = 0L,
-                        totalWifiTxBytes = 0L,
-                        totalMobileRxBytes = 0L,
-                        totalMobileTxBytes = 0L
-                    )
+                }
+            } finally {
+                synchronized(this@SelfTrackEngine) {
+                    if (clearGeneration == dataGeneration) clearingData = false
                 }
             }
         }
@@ -512,8 +555,10 @@ class SelfTrackEngine(context: Context) {
         if (tickCounter % 5L == 0L) {
             val shouldInsertSample = tickCounter % 10L == 0L
             val shouldRefreshHistory = tickCounter % 30L == 0L
+            val persistenceGeneration = dataGeneration
             scope.launch(Dispatchers.IO) {
                 persistenceMutex.withLock {
+                    if (persistenceGeneration != dataGeneration || clearingData) return@withLock
                     flushPendingNetworkDeltasLocked()
                     val statsSnapshot = synchronized(this@SelfTrackEngine) { currentDailyStats }
                     db.saveDailyDeviceStats(statsSnapshot)
@@ -591,8 +636,10 @@ class SelfTrackEngine(context: Context) {
         val today = Formatters.dayKey(nowMs)
         if (currentDailyStats.dayKey != today) {
             val previousDay = currentDailyStats
+            val rolloverGeneration = dataGeneration
             scope.launch(Dispatchers.IO) {
                 persistenceMutex.withLock {
+                    if (rolloverGeneration != dataGeneration || clearingData) return@withLock
                     flushPendingNetworkDeltasLocked(previousDay.dayKey)
                     db.saveDailyDeviceStats(previousDay)
                 }
@@ -629,9 +676,13 @@ class SelfTrackEngine(context: Context) {
             // Transition! Save old session if >= 5s
             val finalized = current.copy(endTimeMs = nowMs)
             if (finalized.durationMs >= 5000L) {
+                val sessionGeneration = dataGeneration
                 scope.launch(Dispatchers.IO) {
-                    db.upsertBatterySession(finalized)
-                    cachedSessions = db.getRecentBatterySessions(30)
+                    persistenceMutex.withLock {
+                        if (sessionGeneration != dataGeneration || clearingData) return@withLock
+                        db.upsertBatterySession(finalized)
+                        cachedSessions = db.getRecentBatterySessions(30)
+                    }
                 }
             }
             if (!bat.isCharging && bat.level <= 15) {
@@ -964,8 +1015,9 @@ class SelfTrackEngine(context: Context) {
         }
     }
 
-    private suspend fun flushAllToDb() {
+    private suspend fun flushAllToDb(generation: Long) {
         persistenceMutex.withLock {
+            if (generation != dataGeneration || clearingData) return@withLock
             flushPendingNetworkDeltasLocked()
             val statsSnapshot = synchronized(this@SelfTrackEngine) { currentDailyStats }
             db.saveDailyDeviceStats(statsSnapshot)
