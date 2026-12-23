@@ -372,8 +372,16 @@ class NetworkCollector(private val context: Context) {
     }
 
     fun stop() {
-        if (!registered) return
-        val cm = connectivityManager ?: return
+        if (!registered) {
+            tetheringMonitor?.stop()
+            return
+        }
+        val cm = connectivityManager
+        if (cm == null) {
+            registered = false
+            tetheringMonitor?.stop()
+            return
+        }
         runCatching { cm.unregisterNetworkCallback(wifiCallback) }
         runCatching { cm.unregisterNetworkCallback(cellularCallback) }
         runCatching { cm.unregisterNetworkCallback(vpnCallback) }

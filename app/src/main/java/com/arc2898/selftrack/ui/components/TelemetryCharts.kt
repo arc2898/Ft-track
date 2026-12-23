@@ -70,10 +70,10 @@ fun TelemetryCard(
 
     Surface(
         modifier = cardModifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        tonalElevation = 1.dp
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.72f)),
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
