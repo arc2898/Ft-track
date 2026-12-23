@@ -149,7 +149,7 @@ fun DeviceScreen(
                 ) {
                     InfoStat("System Uptime", Formatters.formatDurationCompact(dev.uptimeMs))
                     InfoStat("Since Boot", Formatters.formatDurationCompact(dev.elapsedRealtimeMs))
-                    InfoStat("Deep Sleep", "${dev.deepSleepPercent}%")
+                    InfoStat("Suspend", "${dev.deepSleepPercent}%")
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 

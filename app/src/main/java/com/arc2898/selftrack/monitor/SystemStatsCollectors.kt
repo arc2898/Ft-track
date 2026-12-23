@@ -267,7 +267,13 @@ class NetworkCollector(private val context: Context) {
     private var latestCallbackWifiInfo: WifiInfo? = null
 
     @Volatile
-    private var registered = false
+    private var wifiCallbackRegistered = false
+    @Volatile
+    private var cellularCallbackRegistered = false
+    @Volatile
+    private var vpnCallbackRegistered = false
+    private val registered: Boolean
+        get() = wifiCallbackRegistered || cellularCallbackRegistered || vpnCallbackRegistered
 
     private val tetheringMonitor: Api36TetheringMonitor? =
         if (Build.VERSION.SDK_INT >= 36) {
@@ -346,50 +352,55 @@ class NetworkCollector(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun start() {
         if (registered) return
         val cm = connectivityManager ?: return
         tetheringMonitor?.start()
-        runCatching {
-            val wifiReq = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .build()
-            cm.registerNetworkCallback(wifiReq, wifiCallback)
 
-            val cellReq = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                .build()
-            cm.registerNetworkCallback(cellReq, cellularCallback)
+        val wifiRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        wifiCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(wifiRequest, wifiCallback)
+            true
+        }.getOrDefault(false)
 
-            val vpnReq = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
-            cm.registerNetworkCallback(vpnReq, vpnCallback)
-            registered = true
-        }
+        val cellularRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .build()
+        cellularCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(cellularRequest, cellularCallback)
+            true
+        }.getOrDefault(false)
+
+        val vpnRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        vpnCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(vpnRequest, vpnCallback)
+            true
+        }.getOrDefault(false)
+
         seedBaselines()
     }
 
+    @Synchronized
     fun stop() {
-        if (!registered) {
-            tetheringMonitor?.stop()
-            return
-        }
         val cm = connectivityManager
-        if (cm == null) {
-            registered = false
-            tetheringMonitor?.stop()
-            return
+        if (cm != null) {
+            if (wifiCallbackRegistered) runCatching { cm.unregisterNetworkCallback(wifiCallback) }
+            if (cellularCallbackRegistered) runCatching { cm.unregisterNetworkCallback(cellularCallback) }
+            if (vpnCallbackRegistered) runCatching { cm.unregisterNetworkCallback(vpnCallback) }
         }
-        runCatching { cm.unregisterNetworkCallback(wifiCallback) }
-        runCatching { cm.unregisterNetworkCallback(cellularCallback) }
-        runCatching { cm.unregisterNetworkCallback(vpnCallback) }
+        wifiCallbackRegistered = false
+        cellularCallbackRegistered = false
+        vpnCallbackRegistered = false
         wifiNetworks.clear()
         cellularNetworks.clear()
         vpnNetworks.clear()
         latestCallbackWifiInfo = null
-        registered = false
         tetheringMonitor?.stop()
     }
 
@@ -592,7 +603,7 @@ class NetworkCollector(private val context: Context) {
         val slotIndex = matchedInfo?.simSlotIndex ?: 0
         val carrier = matchedInfo?.carrierName?.toString()?.takeIf { it.isNotBlank() }
             ?: matchedInfo?.displayName?.toString()?.takeIf { it.isNotBlank() }
-            ?: telephonyManager?.networkOperatorName?.takeIf { it.isNotBlank() }
+            ?: runCatching { telephonyManager?.networkOperatorName }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: "Mobile Carrier"
 
         val displayName = if (matchedInfo != null) {
@@ -861,9 +872,7 @@ class StorageCollector(private val context: Context) {
         // Recursive directory sizing is throttled because this collector runs once per second.
         if (appDataCacheUpdatedAtMs == 0L || now - appDataCacheUpdatedAtMs >= 60_000L) {
             val appDirectories = listOfNotNull(
-                context.filesDir,
-                context.cacheDir,
-                context.codeCacheDir,
+                context.dataDir,
                 context.externalCacheDir
             ).distinctBy { it.absolutePath }
 

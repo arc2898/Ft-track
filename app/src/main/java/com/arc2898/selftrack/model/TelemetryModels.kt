@@ -23,6 +23,7 @@ enum class PlugType(val label: String) {
 }
 
 enum class BatteryHealthGrade(val label: String) {
+    UNKNOWN("Collecting"),
     EXCELLENT("Excellent"),
     GOOD("Good"),
     FAIR("Fair"),
@@ -94,7 +95,7 @@ data class DiagnosticCheck(
 
 data class BatteryHealthReport(
     val score: Int = 0,
-    val grade: BatteryHealthGrade = BatteryHealthGrade.FAIR,
+    val grade: BatteryHealthGrade = BatteryHealthGrade.UNKNOWN,
     val estimatedCapacityMah: Int = 0,
     val designCapacityMah: Int = 4500,
     val capacityRetentionPercent: Int = -1,

@@ -121,7 +121,7 @@ fun OverviewScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = "Updated ${Formatters.formatTimeSec(state.lastUpdateMs)} • Samples: ${state.tickCount}s • Screen On Today: ${Formatters.formatDurationCompact(dev.screenOnTodayMs)}",
+                    text = "Updated ${Formatters.formatTimeSec(state.lastUpdateMs)} • Samples: ${state.tickCount} • Screen On Today: ${Formatters.formatDurationCompact(dev.screenOnTodayMs)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -500,7 +500,7 @@ fun OverviewScreen(
                     StatColumn("Screen On", Formatters.formatDurationCompact(dev.screenOnTodayMs))
                     StatColumn("Screen Off", Formatters.formatDurationCompact(dev.screenOffTodayMs))
                     StatColumn("Unlocks", "${dev.unlocksToday}")
-                    StatColumn("Deep Sleep", "${dev.deepSleepPercent}%")
+                    StatColumn("Suspend", "${dev.deepSleepPercent}%")
                 }
             }
         }
