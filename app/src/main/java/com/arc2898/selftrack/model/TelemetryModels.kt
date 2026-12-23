@@ -93,8 +93,8 @@ data class DiagnosticCheck(
 )
 
 data class BatteryHealthReport(
-    val score: Int = 92,
-    val grade: BatteryHealthGrade = BatteryHealthGrade.EXCELLENT,
+    val score: Int = 0,
+    val grade: BatteryHealthGrade = BatteryHealthGrade.FAIR,
     val estimatedCapacityMah: Int = 0,
     val designCapacityMah: Int = 4500,
     val capacityRetentionPercent: Int = -1,
