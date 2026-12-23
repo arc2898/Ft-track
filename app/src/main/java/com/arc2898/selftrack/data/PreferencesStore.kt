@@ -27,6 +27,10 @@ class PreferencesStore(context: Context) {
             monitoringEnabled = prefs.getBoolean(KEY_MONITORING_ENABLED, true),
             startOnBoot = prefs.getBoolean(KEY_START_ON_BOOT, true),
             showSpeedInNotification = prefs.getBoolean(KEY_SHOW_SPEED_NOTIF, true),
+            notifyShowTemp = prefs.getBoolean(KEY_NOTIFY_SHOW_TEMP, true),
+            notifyShowStorage = prefs.getBoolean(KEY_NOTIFY_SHOW_STORAGE, true),
+            notifyShowDataToday = prefs.getBoolean(KEY_NOTIFY_SHOW_DATA_TODAY, true),
+            notifyShowRadioType = prefs.getBoolean(KEY_NOTIFY_SHOW_RADIO_TYPE, true),
             chargeTargetAlertEnabled = prefs.getBoolean(KEY_CHARGE_TARGET_ENABLED, true),
             chargeTargetPercent = prefs.getInt(KEY_CHARGE_TARGET_PERCENT, 85).coerceIn(60, 100),
             overheatAlertEnabled = prefs.getBoolean(KEY_OVERHEAT_ENABLED, true),
@@ -39,12 +43,23 @@ class PreferencesStore(context: Context) {
         )
     }
 
+    @Synchronized
     fun update(transform: (SelfTrackSettings) -> SelfTrackSettings) {
-        val updated = transform(_settings.value)
+        val candidate = transform(_settings.value)
+        val updated = candidate.copy(
+            chargeTargetPercent = candidate.chargeTargetPercent.coerceIn(60, 100),
+            overheatTempC = candidate.overheatTempC.coerceIn(35f, 50f),
+            lowBatteryPercent = candidate.lowBatteryPercent.coerceIn(5, 35),
+            designBatteryMah = candidate.designBatteryMah.coerceIn(1800, 15000)
+        )
         prefs.edit {
             putBoolean(KEY_MONITORING_ENABLED, updated.monitoringEnabled)
             putBoolean(KEY_START_ON_BOOT, updated.startOnBoot)
             putBoolean(KEY_SHOW_SPEED_NOTIF, updated.showSpeedInNotification)
+            putBoolean(KEY_NOTIFY_SHOW_TEMP, updated.notifyShowTemp)
+            putBoolean(KEY_NOTIFY_SHOW_STORAGE, updated.notifyShowStorage)
+            putBoolean(KEY_NOTIFY_SHOW_DATA_TODAY, updated.notifyShowDataToday)
+            putBoolean(KEY_NOTIFY_SHOW_RADIO_TYPE, updated.notifyShowRadioType)
             putBoolean(KEY_CHARGE_TARGET_ENABLED, updated.chargeTargetAlertEnabled)
             putInt(KEY_CHARGE_TARGET_PERCENT, updated.chargeTargetPercent)
             putBoolean(KEY_OVERHEAT_ENABLED, updated.overheatAlertEnabled)
@@ -62,6 +77,10 @@ class PreferencesStore(context: Context) {
         private const val KEY_MONITORING_ENABLED = "monitoring_enabled"
         private const val KEY_START_ON_BOOT = "start_on_boot"
         private const val KEY_SHOW_SPEED_NOTIF = "show_speed_notif"
+        private const val KEY_NOTIFY_SHOW_TEMP = "notify_show_temp"
+        private const val KEY_NOTIFY_SHOW_STORAGE = "notify_show_storage"
+        private const val KEY_NOTIFY_SHOW_DATA_TODAY = "notify_show_data_today"
+        private const val KEY_NOTIFY_SHOW_RADIO_TYPE = "notify_show_radio_type"
         private const val KEY_CHARGE_TARGET_ENABLED = "charge_target_enabled"
         private const val KEY_CHARGE_TARGET_PERCENT = "charge_target_percent"
         private const val KEY_OVERHEAT_ENABLED = "overheat_enabled"

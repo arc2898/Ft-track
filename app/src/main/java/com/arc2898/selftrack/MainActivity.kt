@@ -501,7 +501,8 @@ private fun SelfTrackRoot(
 
                 NavTab.APPS -> AppsScreen(
                     state = state,
-                    contentPadding = innerPadding
+                    contentPadding = innerPadding,
+                    onOpenUsageAccess = openUsageAccess
                 )
             }
         }
