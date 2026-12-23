@@ -477,7 +477,7 @@ class SelfTrackEngine(context: Context) {
         synchronized(networkDeltaLock) {
             if (netTick.wifiIdentity.active) {
                 val wifi = netTick.wifiIdentity
-                val pendingKey = "$sampleDayKey|\${wifi.ssidKey}"
+                val pendingKey = "$sampleDayKey|${wifi.ssidKey}"
                 val entry = pendingWifiDeltas.getOrPut(pendingKey) {
                     PendingWifiDelta(
                         dayKey = sampleDayKey,
@@ -498,7 +498,7 @@ class SelfTrackEngine(context: Context) {
 
             if (netTick.simIdentity.active || netTick.mobileRxDelta > 0L || netTick.mobileTxDelta > 0L) {
                 val sim = netTick.simIdentity
-                val pendingKey = "$sampleDayKey|\${sim.simKey}"
+                val pendingKey = "$sampleDayKey|${sim.simKey}"
                 val entry = pendingSimDeltas.getOrPut(pendingKey) {
                     PendingSimDelta(
                         dayKey = sampleDayKey,
