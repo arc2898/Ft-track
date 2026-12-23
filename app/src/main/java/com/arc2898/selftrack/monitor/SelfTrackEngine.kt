@@ -49,8 +49,6 @@ class SelfTrackEngine(context: Context) {
     private var initialLoadJob: Job? = null
     @Volatile private var clearingData = false
     @Volatile private var dataGeneration = 0L
-    @Volatile private var clearingData = false
-    @Volatile private var dataGeneration = 0L
 
     val db = SelfTrackDatabaseHelper(appContext)
     val prefs = PreferencesStore(appContext)
@@ -67,6 +65,8 @@ class SelfTrackEngine(context: Context) {
     private val liveNetworkBuffer = ArrayDeque<NetworkPoint>(MAX_LIVE_POINTS)
 
     private data class PendingWifiDelta(
+        val dayKey: String,
+        val ssidKey: String,
         var displayName: String,
         var bssid: String,
         var rxBytes: Long = 0L,
@@ -78,6 +78,8 @@ class SelfTrackEngine(context: Context) {
     )
 
     private data class PendingSimDelta(
+        val dayKey: String,
+        val simKey: String,
         var subId: Int,
         var slotIndex: Int,
         var displayName: String,
@@ -201,6 +203,7 @@ class SelfTrackEngine(context: Context) {
 
     @Synchronized
     fun onScreenStateChanged(screenOn: Boolean, unlocked: Boolean = false) {
+        if (clearingData) return
         val now = System.currentTimeMillis()
         if (screenOn != lastScreenOnState) {
             lastScreenOnState = screenOn
@@ -339,6 +342,13 @@ class SelfTrackEngine(context: Context) {
                             simUsageList = emptyList(),
                             tetheringUsageBytes = 0L,
                             tetheringUsageAvailable = false,
+                            appUsageList = emptyList(),
+                            deviceUsage = _uiState.value.deviceUsage.copy(
+                                screenOnTodayMs = 0L,
+                                screenOffTodayMs = 0L,
+                                unlocksToday = 0,
+                                currentScreenSessionMs = 0L
+                            ),
                             totalWifiRxBytes = 0L,
                             totalWifiTxBytes = 0L,
                             totalMobileRxBytes = 0L,
@@ -463,11 +473,18 @@ class SelfTrackEngine(context: Context) {
         }
 
         // Accumulate separate Wi-Fi and aggregate mobile deltas atomically with periodic flushes.
+        val sampleDayKey = Formatters.dayKey(now)
         synchronized(networkDeltaLock) {
             if (netTick.wifiIdentity.active) {
                 val wifi = netTick.wifiIdentity
-                val entry = pendingWifiDeltas.getOrPut(wifi.ssidKey) {
-                    PendingWifiDelta(displayName = wifi.displayName, bssid = wifi.bssid)
+                val pendingKey = "$sampleDayKey|\${wifi.ssidKey}"
+                val entry = pendingWifiDeltas.getOrPut(pendingKey) {
+                    PendingWifiDelta(
+                        dayKey = sampleDayKey,
+                        ssidKey = wifi.ssidKey,
+                        displayName = wifi.displayName,
+                        bssid = wifi.bssid
+                    )
                 }
                 entry.displayName = wifi.displayName
                 if (wifi.bssid.isNotBlank()) entry.bssid = wifi.bssid
@@ -481,8 +498,11 @@ class SelfTrackEngine(context: Context) {
 
             if (netTick.simIdentity.active || netTick.mobileRxDelta > 0L || netTick.mobileTxDelta > 0L) {
                 val sim = netTick.simIdentity
-                val entry = pendingSimDeltas.getOrPut(sim.simKey) {
+                val pendingKey = "$sampleDayKey|\${sim.simKey}"
+                val entry = pendingSimDeltas.getOrPut(pendingKey) {
                     PendingSimDelta(
+                        dayKey = sampleDayKey,
+                        simKey = sim.simKey,
                         subId = sim.subscriptionId,
                         slotIndex = sim.slotIndex,
                         displayName = sim.displayName,
@@ -562,15 +582,11 @@ class SelfTrackEngine(context: Context) {
                     flushPendingNetworkDeltasLocked()
                     val statsSnapshot = synchronized(this@SelfTrackEngine) { currentDailyStats }
                     db.saveDailyDeviceStats(statsSnapshot)
-                    val sessionSnapshot = synchronized(this@SelfTrackEngine) { activeBatterySession }
-                    sessionSnapshot?.let { session ->
-                        val id = db.upsertBatterySession(session)
-                        if (session.id == 0L) {
-                            synchronized(this@SelfTrackEngine) {
-                                val current = activeBatterySession
-                                if (current != null && current.startTimeMs == session.startTimeMs && current.id == 0L) {
-                                    activeBatterySession = current.copy(id = id)
-                                }
+                    synchronized(this@SelfTrackEngine) {
+                        activeBatterySession?.let { session ->
+                            val id = db.upsertBatterySession(session)
+                            if (session.id == 0L) {
+                                activeBatterySession = session.copy(id = id)
                             }
                         }
                     }
@@ -640,7 +656,7 @@ class SelfTrackEngine(context: Context) {
             scope.launch(Dispatchers.IO) {
                 persistenceMutex.withLock {
                     if (rolloverGeneration != dataGeneration || clearingData) return@withLock
-                    flushPendingNetworkDeltasLocked(previousDay.dayKey)
+                    flushPendingNetworkDeltasLocked()
                     db.saveDailyDeviceStats(previousDay)
                 }
             }
@@ -933,7 +949,7 @@ class SelfTrackEngine(context: Context) {
         )
     }
 
-    private fun flushPendingNetworkDeltasLocked(dayKey: String = Formatters.dayKey()) {
+    private fun flushPendingNetworkDeltasLocked() {
         val (wifiBatch, simBatch) = synchronized(networkDeltaLock) {
             val wifi = pendingWifiDeltas.mapValues { it.value.copy() }
             val sim = pendingSimDeltas.mapValues { it.value.copy() }
@@ -942,12 +958,12 @@ class SelfTrackEngine(context: Context) {
             wifi to sim
         }
 
-        for ((key, delta) in wifiBatch) {
+        for ((pendingKey, delta) in wifiBatch) {
             if (delta.rxBytes <= 0L && delta.txBytes <= 0L && delta.activeSeconds <= 0L) continue
             runCatching {
                 db.addWifiUsageDelta(
-                    dayKey = dayKey,
-                    ssidKey = key,
+                    dayKey = delta.dayKey,
+                    ssidKey = delta.ssidKey,
                     displayName = delta.displayName,
                     bssid = delta.bssid,
                     rxDelta = delta.rxBytes,
@@ -959,9 +975,9 @@ class SelfTrackEngine(context: Context) {
                 )
             }.onFailure {
                 synchronized(networkDeltaLock) {
-                    val current = pendingWifiDeltas[key]
+                    val current = pendingWifiDeltas[pendingKey]
                     if (current == null) {
-                        pendingWifiDeltas[key] = delta.copy()
+                        pendingWifiDeltas[pendingKey] = delta.copy()
                     } else {
                         current.rxBytes += delta.rxBytes
                         current.txBytes += delta.txBytes
@@ -976,12 +992,12 @@ class SelfTrackEngine(context: Context) {
             }
         }
 
-        for ((key, delta) in simBatch) {
+        for ((pendingKey, delta) in simBatch) {
             if (delta.rxBytes <= 0L && delta.txBytes <= 0L && delta.activeSeconds <= 0L) continue
             runCatching {
                 db.addSimUsageDelta(
-                    dayKey = dayKey,
-                    simKey = key,
+                    dayKey = delta.dayKey,
+                    simKey = delta.simKey,
                     subId = delta.subId,
                     slotIndex = delta.slotIndex,
                     displayName = delta.displayName,
@@ -996,9 +1012,9 @@ class SelfTrackEngine(context: Context) {
                 )
             }.onFailure {
                 synchronized(networkDeltaLock) {
-                    val current = pendingSimDeltas[key]
+                    val current = pendingSimDeltas[pendingKey]
                     if (current == null) {
-                        pendingSimDeltas[key] = delta.copy()
+                        pendingSimDeltas[pendingKey] = delta.copy()
                     } else {
                         current.rxBytes += delta.rxBytes
                         current.txBytes += delta.txBytes
@@ -1021,15 +1037,11 @@ class SelfTrackEngine(context: Context) {
             flushPendingNetworkDeltasLocked()
             val statsSnapshot = synchronized(this@SelfTrackEngine) { currentDailyStats }
             db.saveDailyDeviceStats(statsSnapshot)
-            val sessionSnapshot = synchronized(this@SelfTrackEngine) { activeBatterySession }
-            sessionSnapshot?.let { session ->
-                val id = db.upsertBatterySession(session)
-                if (session.id == 0L) {
-                    synchronized(this@SelfTrackEngine) {
-                        val current = activeBatterySession
-                        if (current != null && current.startTimeMs == session.startTimeMs && current.id == 0L) {
-                            activeBatterySession = current.copy(id = id)
-                        }
+            synchronized(this@SelfTrackEngine) {
+                activeBatterySession?.let { session ->
+                    val id = db.upsertBatterySession(session)
+                    if (session.id == 0L) {
+                        activeBatterySession = session.copy(id = id)
                     }
                 }
             }
@@ -1098,7 +1110,8 @@ class SelfTrackEngine(context: Context) {
         for (item in cachedWifiFromDb) {
             wifiMap[item.ssidKey] = item.copy(isCurrentlyActive = item.ssidKey == activeWifiKey)
         }
-        for ((key, p) in pendingWifiSnapshot) {
+        for ((_, p) in pendingWifiSnapshot) {
+            val key = p.ssidKey
             val existing = wifiMap[key]
             wifiMap[key] = if (existing != null) {
                 existing.copy(
@@ -1132,7 +1145,8 @@ class SelfTrackEngine(context: Context) {
         for (item in cachedSimFromDb) {
             simMap[item.simKey] = item.copy(isCurrentlyActive = item.simKey == activeSimKey)
         }
-        for ((key, p) in pendingSimSnapshot) {
+        for ((_, p) in pendingSimSnapshot) {
+            val key = p.simKey
             val existing = simMap[key]
             simMap[key] = if (existing != null) {
                 existing.copy(
