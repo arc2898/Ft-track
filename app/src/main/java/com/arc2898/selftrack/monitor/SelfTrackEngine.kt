@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 class SelfTrackEngine(context: Context) {
     private val appContext = context.applicationContext
@@ -46,6 +47,8 @@ class SelfTrackEngine(context: Context) {
     private val persistenceMutex = Mutex()
     private val networkDeltaLock = Any()
     private var initialLoadJob: Job? = null
+    @Volatile private var clearingData = false
+    @Volatile private var dataGeneration = 0L
 
     val db = SelfTrackDatabaseHelper(appContext)
     val prefs = PreferencesStore(appContext)
@@ -328,32 +331,48 @@ class SelfTrackEngine(context: Context) {
                 }
             }
             appendLine()
-            appendLine("[SIM to SIM Usage (${s.selectedNetworkBreakdownRange.label})]")
-            if (s.simUsageList.isEmpty()) {
-                appendLine("No Mobile SIM usage recorded yet.")
+            val mobileRx = s.simUsageList.sumOf { it.rxBytes }
+            val mobileTx = s.simUsageList.sumOf { it.txBytes }
+            appendLine("[Aggregate Mobile Traffic (${s.selectedNetworkBreakdownRange.label})]")
+            appendLine("RX: ${Formatters.formatBytes(mobileRx)} | TX: ${Formatters.formatBytes(mobileTx)} | Total: ${Formatters.formatBytes(mobileRx + mobileTx)}")
+            appendLine("Active data subscription shown in the UI is context only; Android's public TrafficStats counters cannot attribute traffic per SIM.")
+            appendLine()
+            appendLine("[Hotspot & Tethering]")
+            if (s.tetheringUsageAvailable) {
+                appendLine("Total: ${Formatters.formatBytes(s.tetheringUsageBytes)}")
             } else {
-                s.simUsageList.forEach { sim ->
-                    appendLine("- ${sim.displayName}: ${Formatters.formatBytes(sim.totalBytes)} (↓${Formatters.formatBytes(sim.rxBytes)} / ↑${Formatters.formatBytes(sim.txBytes)}) • ${Formatters.formatDurationCompact(sim.activeSeconds * 1000L)}")
-                }
+                appendLine("Unavailable (requires Usage Access and supported NetworkStats provider).")
             }
+            appendLine("Identifier: ${s.tetheringNetworkIdentifier}")
+            appendLine("Android reports aggregate tethering traffic, not per-client totals.")
             appendLine()
             appendLine("[Device Usage Today]")
+
             appendLine("Screen On: ${Formatters.formatDurationCompact(s.deviceUsage.screenOnTodayMs)} | Screen Off: ${Formatters.formatDurationCompact(s.deviceUsage.screenOffTodayMs)} | Unlocks: ${s.deviceUsage.unlocksToday}")
-            appendLine("RAM: ${s.deviceUsage.ramUsedMb}/${s.deviceUsage.ramTotalMb} MB | Deep Sleep: ${s.deviceUsage.deepSleepPercent}%")
+            appendLine("RAM: ${s.deviceUsage.ramUsedMb}/${s.deviceUsage.ramTotalMb} MB | Suspend: ${s.deviceUsage.deepSleepPercent}%")
         }
     }
 
     @Synchronized
     private fun sampleOnce() {
+        if (clearingData) return
         val now = System.currentTimeMillis()
         val elapsedNow = SystemClock.elapsedRealtime()
         val sampleDeltaMs = if (isRunning && lastSampleElapsedRealtimeMs > 0L) {
-            (elapsedNow - lastSampleElapsedRealtimeMs).coerceIn(0L, 5_000L)
+            (elapsedNow - lastSampleElapsedRealtimeMs).coerceAtLeast(0L)
         } else {
             0L
         }
         lastSampleElapsedRealtimeMs = elapsedNow
-        val sampleDeltaSec = (sampleDeltaMs / 1_000L).toInt()
+        val sampleDeltaSec = ((sampleDeltaMs + 500L) / 1_000L)
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+        fun bytesPerSecond(bytes: Long): Long {
+            if (bytes <= 0L || sampleDeltaMs <= 0L) return 0L
+            return (bytes.toDouble() * 1_000.0 / sampleDeltaMs.toDouble())
+                .roundToLong()
+                .coerceAtLeast(0L)
+        }
         tickCounter++
         ensureTodayStats(now)
 
@@ -361,10 +380,10 @@ class SelfTrackEngine(context: Context) {
         val netTick = networkCollector.sampleSecond()
         val netPoint = NetworkPoint(
             timestampMs = now,
-            wifiRxBytesPerSec = netTick.wifiRxDelta,
-            wifiTxBytesPerSec = netTick.wifiTxDelta,
-            mobileRxBytesPerSec = netTick.mobileRxDelta,
-            mobileTxBytesPerSec = netTick.mobileTxDelta,
+            wifiRxBytesPerSec = bytesPerSecond(netTick.wifiRxDelta),
+            wifiTxBytesPerSec = bytesPerSecond(netTick.wifiTxDelta),
+            mobileRxBytesPerSec = bytesPerSecond(netTick.mobileRxDelta),
+            mobileTxBytesPerSec = bytesPerSecond(netTick.mobileTxDelta),
             wifiActive = netTick.wifiIdentity.active,
             mobileActive = netTick.simIdentity.active,
             wifiSsid = netTick.wifiIdentity.displayName,
@@ -412,8 +431,8 @@ class SelfTrackEngine(context: Context) {
                 entry.rxBytes += netTick.wifiRxDelta
                 entry.txBytes += netTick.wifiTxDelta
                 entry.activeSeconds += sampleDeltaSec.coerceAtLeast(0).toLong()
-                entry.peakRx = maxOf(entry.peakRx, netTick.wifiRxDelta)
-                entry.peakTx = maxOf(entry.peakTx, netTick.wifiTxDelta)
+                entry.peakRx = maxOf(entry.peakRx, bytesPerSecond(netTick.wifiRxDelta))
+                entry.peakTx = maxOf(entry.peakTx, bytesPerSecond(netTick.wifiTxDelta))
                 entry.lastSeenMs = now
             }
 
@@ -436,8 +455,8 @@ class SelfTrackEngine(context: Context) {
                 if (netTick.simIdentity.active) {
                     entry.activeSeconds += sampleDeltaSec.coerceAtLeast(0).toLong()
                 }
-                entry.peakRx = maxOf(entry.peakRx, netTick.mobileRxDelta)
-                entry.peakTx = maxOf(entry.peakTx, netTick.mobileTxDelta)
+                entry.peakRx = maxOf(entry.peakRx, bytesPerSecond(netTick.mobileRxDelta))
+                entry.peakTx = maxOf(entry.peakTx, bytesPerSecond(netTick.mobileTxDelta))
                 entry.lastSeenMs = now
             }
         }
@@ -504,7 +523,7 @@ class SelfTrackEngine(context: Context) {
                         if (session.id == 0L) {
                             synchronized(this@SelfTrackEngine) {
                                 val current = activeBatterySession
-                                if (current?.startTimeMs == session.startTimeMs && current.id == 0L) {
+                                if (current != null && current.startTimeMs == session.startTimeMs && current.id == 0L) {
                                     activeBatterySession = current.copy(id = id)
                                 }
                             }
@@ -956,7 +975,7 @@ class SelfTrackEngine(context: Context) {
                 if (session.id == 0L) {
                     synchronized(this@SelfTrackEngine) {
                         val current = activeBatterySession
-                        if (current?.startTimeMs == session.startTimeMs && current.id == 0L) {
+                        if (current != null && current.startTimeMs == session.startTimeMs && current.id == 0L) {
                             activeBatterySession = current.copy(id = id)
                         }
                     }

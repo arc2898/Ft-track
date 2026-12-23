@@ -125,8 +125,7 @@ class BatteryCollector(private val context: Context) {
             ?: BatteryManager.BATTERY_STATUS_UNKNOWN
         val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL ||
-            plugged != 0
+            status == BatteryManager.BATTERY_STATUS_FULL
 
         val statusText = when (status) {
             BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
@@ -171,8 +170,9 @@ class BatteryCollector(private val context: Context) {
 
         val rawChargeCounter =
             batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
-        val chargeCounterMah = if (rawChargeCounter > 0 && rawChargeCounter != Int.MIN_VALUE) {
-            if (rawChargeCounter > 20_000) rawChargeCounter / 1000f else rawChargeCounter.toFloat()
+        // BATTERY_PROPERTY_CHARGE_COUNTER is reported in microampere-hours.
+        val chargeCounterMah = if (rawChargeCounter > 0) {
+            rawChargeCounter / 1000f
         } else {
             0f
         }
@@ -203,7 +203,8 @@ class BatteryCollector(private val context: Context) {
 
     private fun normalizeCurrentMa(raw: Int, isCharging: Boolean): Float {
         if (raw == 0 || raw == Int.MIN_VALUE) return 0f
-        val magnitudeMa = if (abs(raw) > 25_000) abs(raw) / 1000f else abs(raw).toFloat()
+        // BATTERY_PROPERTY_CURRENT_NOW is reported in microamperes.
+        val magnitudeMa = abs(raw) / 1000f
         return if (isCharging) magnitudeMa else -magnitudeMa
     }
 
@@ -560,7 +561,7 @@ class NetworkCollector(private val context: Context) {
         }
 
         val ssidKey = when {
-            hasRealSsid -> "ssid_${rawSsid.lowercase()}"
+            hasRealSsid -> "ssid_$rawSsid"
             rawBssid.isNotBlank() -> "bssid_${rawBssid.lowercase()}"
             netId >= 0 -> "netid_$netId"
             else -> "wifi_unknown"

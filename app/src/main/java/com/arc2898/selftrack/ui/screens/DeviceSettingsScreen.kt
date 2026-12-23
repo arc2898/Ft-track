@@ -127,7 +127,7 @@ fun DeviceScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Screen & Activity Usage (Today)",
+                        text = "Screen & Activity (while monitoring)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
