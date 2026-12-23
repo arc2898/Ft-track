@@ -106,7 +106,7 @@ fun DeviceScreen(
                     ) {
                         DetailStatRow("Used Space", Formatters.formatBytes(storage.usedBytes))
                         DetailStatRow("Free Space", Formatters.formatBytes(storage.freeBytes))
-                        DetailStatRow("System Estimated", Formatters.formatBytes(storage.systemBytes))
+                        DetailStatRow("App Private Data", Formatters.formatBytes(storage.appDataBytes))
                         DetailStatRow("Total Storage", Formatters.formatBytes(storage.totalBytes))
                     }
                 }

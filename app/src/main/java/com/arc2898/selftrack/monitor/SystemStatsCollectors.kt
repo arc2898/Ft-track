@@ -547,14 +547,14 @@ class NetworkCollector(private val context: Context) {
             for (cell in cellInfoList) {
                 if (!cell.isRegistered) continue
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is android.telephony.CellInfoNr) {
-                    return "5G SA"
+                    return "5G NR"
                 }
             }
         }
 
         val netType = runCatching { tm.dataNetworkType }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
         return when (netType) {
-            TelephonyManager.NETWORK_TYPE_NR -> "5G SA"
+            TelephonyManager.NETWORK_TYPE_NR -> "5G NR"
             TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
             TelephonyManager.NETWORK_TYPE_HSPAP,
             TelephonyManager.NETWORK_TYPE_HSPA,
@@ -708,22 +708,44 @@ class DeviceStatsCollector(private val context: Context) {
 }
 
 class StorageCollector(private val context: Context) {
+    private var appDataBytesCache = 0L
+    private var appDataCacheUpdatedAtMs = 0L
+
+    @Synchronized
     fun readStorageStats(): com.arc2898.selftrack.model.StorageStats {
         val stat = StatFs(Environment.getDataDirectory().path)
         val totalBytes = stat.totalBytes.coerceAtLeast(1L)
         val freeBytes = stat.availableBytes.coerceAtLeast(0L)
         val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
 
-        val appDataBytes = runCatching { context.filesDir?.length() ?: 0L }.getOrDefault(0L)
-        val systemBytes = (totalBytes * 0.15f).toLong()
+        // Recursive directory sizing is throttled because this collector runs once per second.
+        if (appDataCacheUpdatedAtMs == 0L || now - appDataCacheUpdatedAtMs >= 60_000L) {
+            val appDirectories = listOfNotNull(
+                context.filesDir,
+                context.cacheDir,
+                context.codeCacheDir,
+                context.externalCacheDir
+            ).distinctBy { it.absolutePath }
+
+            appDataBytesCache = appDirectories.sumOf { directory ->
+                runCatching {
+                    directory.walkTopDown()
+                        .filter { it.isFile }
+                        .sumOf { file -> file.length().coerceAtLeast(0L) }
+                }.getOrDefault(0L)
+            }
+            appDataCacheUpdatedAtMs = now
+        }
+
         val usedPercent = ((usedBytes.toDouble() / totalBytes.toDouble()) * 100).toInt().coerceIn(0, 100)
 
         return com.arc2898.selftrack.model.StorageStats(
             totalBytes = totalBytes,
             freeBytes = freeBytes,
             usedBytes = usedBytes,
-            systemBytes = systemBytes,
-            appDataBytes = appDataBytes,
+            systemBytes = 0L,
+            appDataBytes = appDataBytesCache,
             usedPercent = usedPercent
         )
     }

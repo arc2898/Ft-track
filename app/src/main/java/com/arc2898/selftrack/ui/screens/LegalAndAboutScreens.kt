@@ -46,7 +46,7 @@ import androidx.core.net.toUri
 import com.arc2898.selftrack.R
 import com.arc2898.selftrack.ui.components.TelemetryCard
 
-const val GITHUB_REPO_URL = "https://github.com/arc2898/Self-Track"
+const val GITHUB_REPO_URL = "https://github.com/arc2898/Ft-track"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,7 +102,7 @@ fun AboutScreen(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Version 3.1 • Android 8.0+ (Oreo & above)",
+                                text = "Version 3.3 • Android 8.0+ (Oreo & above)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -316,14 +316,14 @@ fun PrivacyPolicyScreen(
             item {
                 PolicySection(
                     title = "1. Local-Only Data Storage",
-                    body = "Self Track does NOT transmit, upload, sell, or share any device, battery, network, or usage data to external servers. All telemetry samples, charge/drain sessions, and per-Wi-Fi / per-SIM counters are stored exclusively inside your device's private SQLite database and SharedPreferences."
+                    body = "FT-track does not transmit or upload telemetry. Records are stored in the app-private SQLite database and SharedPreferences. Android app sandboxing and device file-based encryption protect this storage; the app does not provide a separate SQLCipher encryption layer. Android backup is disabled so telemetry is not copied through app backup."
                 )
             }
             item {
                 PolicySection(
                     title = "2. Why Permissions Are Requested",
                     body = "• Fine / Coarse Location: Required by Android OS solely to read the currently connected Wi-Fi SSID name so Self Track can separate Wi-Fi-to-Wi-Fi usage. Self Track never logs or stores GPS coordinates.\n" +
-                        "• Read Phone State: Required to identify active SIM slot / subscription ID and cellular generation (5G / 4G LTE / 3G) for SIM-to-SIM separation.\n" +
+                        "• Read Phone State: Used to identify the Android-reported active data subscription and cellular radio generation (5G NR / 4G LTE / 3G). Mobile byte counters are aggregate and cannot reliably split concurrent traffic between SIMs.\n" +
                         "• Usage Access (Optional): Allows querying Android's local UsageStatsManager and NetworkStatsManager for per-app screen time and data totals.\n" +
                         "• Notifications & Boot Completed: Keeps the 1-second foreground monitor running reliably and triggers optional battery charge/overheat alerts."
                 )
@@ -331,7 +331,7 @@ fun PrivacyPolicyScreen(
             item {
                 PolicySection(
                     title = "3. No Analytics, Ads, or Trackers",
-                    body = "Self Track contains zero third-party advertising SDKs, zero telemetry trackers, and zero crash-reporting uploads. It does not even request the android.permission.INTERNET permission."
+                    body = "FT-track contains no third-party advertising SDKs, analytics trackers, or crash-reporting uploads. It does not request the android.permission.INTERNET permission."
                 )
             }
             item {
