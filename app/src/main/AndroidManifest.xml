@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- Network state, Wi-Fi SSID & SIM-to-SIM identification -->
+    <!-- Network state, Wi-Fi SSID and active mobile subscription identification -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -30,7 +30,7 @@
 
     <application
         android:name=".SelfTrackApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
@@ -57,7 +57,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Continuous 1-second device telemetry monitoring for battery health, charging and draining graphs, and separate per-Wi-Fi and per-SIM network usage tracking." />
+                android:value="Continuous device telemetry monitoring for battery health, charging and draining graphs, Wi-Fi usage and aggregate mobile network usage." />
         </service>
 
         <receiver

@@ -19,7 +19,7 @@ object SystemActionsHelper {
             )
             SystemActionType.DISPLAY_SETTINGS -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
             SystemActionType.WIFI_SETTINGS -> Intent(Settings.ACTION_WIFI_SETTINGS)
-            SystemActionType.MOBILE_DATA_SETTINGS -> Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
+            SystemActionType.MOBILE_DATA_SETTINGS -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
             SystemActionType.LOCATION_SETTINGS -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
             SystemActionType.USAGE_ACCESS_SETTINGS -> Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             SystemActionType.ENABLE_CHARGE_LIMIT -> null

@@ -23,6 +23,7 @@ enum class PlugType(val label: String) {
 }
 
 enum class BatteryHealthGrade(val label: String) {
+    UNKNOWN("Collecting"),
     EXCELLENT("Excellent"),
     GOOD("Good"),
     FAIR("Fair"),
@@ -93,11 +94,11 @@ data class DiagnosticCheck(
 )
 
 data class BatteryHealthReport(
-    val score: Int = 92,
-    val grade: BatteryHealthGrade = BatteryHealthGrade.EXCELLENT,
+    val score: Int = 0,
+    val grade: BatteryHealthGrade = BatteryHealthGrade.UNKNOWN,
     val estimatedCapacityMah: Int = 0,
     val designCapacityMah: Int = 4500,
-    val capacityRetentionPercent: Int = 100,
+    val capacityRetentionPercent: Int = -1,
     val ratePercentPerHour: Float = 0f,
     val estimatedTimeRemainingMs: Long = -1L,
     val thermalStressMinutesToday: Int = 0,
@@ -253,6 +254,9 @@ data class TelemetryUiState(
     val historyNetworkSeries: List<NetworkPoint> = emptyList(),
     val wifiUsageList: List<WifiNetworkUsage> = emptyList(),
     val simUsageList: List<SimNetworkUsage> = emptyList(),
+    val tetheringUsageBytes: Long = 0L,
+    val tetheringUsageAvailable: Boolean = false,
+    val tetheringNetworkIdentifier: String = "Android UID_TETHERING (aggregate)",
     val totalWifiRxBytes: Long = 0L,
     val totalWifiTxBytes: Long = 0L,
     val totalMobileRxBytes: Long = 0L,

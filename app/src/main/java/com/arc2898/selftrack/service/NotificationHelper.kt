@@ -80,19 +80,34 @@ object NotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val chargeSymbol = if (battery.isCharging) "⚡ Charging" else "🔋 Discharging"
-        val titleText = "$chargeSymbol • ${battery.level}%"
+        val chargeLabel = when (battery.statusText) {
+            "Full" -> "⚡ Full"
+            "Charging" -> "⚡ Charging"
+            "Not Charging" -> "⏸ Not charging"
+            "Plugged" -> "🔌 Plugged in"
+            else -> "🔋 Discharging"
+        }
+        val titleText = "$chargeLabel • ${battery.level}%"
         val freeStoragePercent = (100 - storagePercent).coerceIn(0, 100)
 
-        val contentDetails = buildString {
-            append("Data: ${Formatters.formatBytes(dataTodayBytes)} | ↓${Formatters.formatSpeed(network.combinedBytesPerSec)} | Free: $freeStoragePercent%")
-            if (settings.notifyShowTemp) {
-                append(" | Temp: ${Formatters.formatTempC(battery.tempC)}")
+        val details = buildList {
+            if (settings.notifyShowDataToday) {
+                add("Data: ${Formatters.formatBytes(dataTodayBytes)}")
             }
-            if (settings.notifyShowRadioType) {
-                append(" | ${network.mobileNetworkType}")
+            if (settings.showSpeedInNotification) {
+                add("↓${Formatters.formatSpeed(network.combinedBytesPerSec)}")
+            }
+            if (settings.notifyShowStorage) {
+                add("Free: $freeStoragePercent%")
+            }
+            if (settings.notifyShowTemp) {
+                add("Temp: ${Formatters.formatTempC(battery.tempC)}")
+            }
+            if (settings.notifyShowRadioType && network.mobileActive) {
+                add(network.mobileNetworkType)
             }
         }
+        val contentDetails = details.joinToString(" | ").ifBlank { "Background monitoring is active" }
 
         return NotificationCompat.Builder(context, CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_stat_selftrack)

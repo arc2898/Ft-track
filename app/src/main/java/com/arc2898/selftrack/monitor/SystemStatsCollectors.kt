@@ -16,6 +16,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TetheringInterface
+import android.net.TetheringManager
 import android.net.TrafficStats
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -29,6 +31,7 @@ import android.os.SystemClock
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.arc2898.selftrack.model.AppUsageItem
@@ -122,8 +125,7 @@ class BatteryCollector(private val context: Context) {
             ?: BatteryManager.BATTERY_STATUS_UNKNOWN
         val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL ||
-            plugged != 0
+            status == BatteryManager.BATTERY_STATUS_FULL
 
         val statusText = when (status) {
             BatteryManager.BATTERY_STATUS_CHARGING -> "Charging"
@@ -168,8 +170,9 @@ class BatteryCollector(private val context: Context) {
 
         val rawChargeCounter =
             batteryManager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) ?: 0
-        val chargeCounterMah = if (rawChargeCounter > 0 && rawChargeCounter != Int.MIN_VALUE) {
-            if (rawChargeCounter > 20_000) rawChargeCounter / 1000f else rawChargeCounter.toFloat()
+        // BATTERY_PROPERTY_CHARGE_COUNTER is reported in microampere-hours.
+        val chargeCounterMah = if (rawChargeCounter > 0) {
+            rawChargeCounter / 1000f
         } else {
             0f
         }
@@ -200,7 +203,8 @@ class BatteryCollector(private val context: Context) {
 
     private fun normalizeCurrentMa(raw: Int, isCharging: Boolean): Float {
         if (raw == 0 || raw == Int.MIN_VALUE) return 0f
-        val magnitudeMa = if (abs(raw) > 25_000) abs(raw) / 1000f else abs(raw).toFloat()
+        // BATTERY_PROPERTY_CURRENT_NOW is reported in microamperes.
+        val magnitudeMa = abs(raw) / 1000f
         return if (isCharging) magnitudeMa else -magnitudeMa
     }
 
@@ -264,7 +268,25 @@ class NetworkCollector(private val context: Context) {
     private var latestCallbackWifiInfo: WifiInfo? = null
 
     @Volatile
-    private var registered = false
+    private var wifiCallbackRegistered = false
+    @Volatile
+    private var cellularCallbackRegistered = false
+    @Volatile
+    private var vpnCallbackRegistered = false
+    private val registered: Boolean
+        get() = wifiCallbackRegistered || cellularCallbackRegistered || vpnCallbackRegistered
+
+    private val tetheringMonitor: Api36TetheringMonitor? =
+        if (Build.VERSION.SDK_INT >= 36) {
+            runCatching { Api36TetheringMonitor(context) }.getOrNull()
+        } else {
+            null
+        }
+
+    private val usageBaselinePrefs = context.applicationContext.getSharedPreferences(
+        "self_track_usage_baselines",
+        Context.MODE_PRIVATE
+    )
 
     private var prevTotalRx = -1L
     private var prevTotalTx = -1L
@@ -331,41 +353,126 @@ class NetworkCollector(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun start() {
         if (registered) return
         val cm = connectivityManager ?: return
-        runCatching {
-            val wifiReq = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                .build()
-            cm.registerNetworkCallback(wifiReq, wifiCallback)
+        tetheringMonitor?.start()
 
-            val cellReq = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-                .build()
-            cm.registerNetworkCallback(cellReq, cellularCallback)
+        val wifiRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        wifiCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(wifiRequest, wifiCallback)
+            true
+        }.getOrDefault(false)
 
-            val vpnReq = NetworkRequest.Builder()
-                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                .build()
-            cm.registerNetworkCallback(vpnReq, vpnCallback)
-            registered = true
-        }
+        val cellularRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+            .build()
+        cellularCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(cellularRequest, cellularCallback)
+            true
+        }.getOrDefault(false)
+
+        val vpnRequest = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        vpnCallbackRegistered = runCatching {
+            cm.registerNetworkCallback(vpnRequest, vpnCallback)
+            true
+        }.getOrDefault(false)
+
         seedBaselines()
     }
 
+    @Synchronized
     fun stop() {
-        if (!registered) return
-        val cm = connectivityManager ?: return
-        runCatching { cm.unregisterNetworkCallback(wifiCallback) }
-        runCatching { cm.unregisterNetworkCallback(cellularCallback) }
-        runCatching { cm.unregisterNetworkCallback(vpnCallback) }
+        val cm = connectivityManager
+        if (cm != null) {
+            if (wifiCallbackRegistered) runCatching { cm.unregisterNetworkCallback(wifiCallback) }
+            if (cellularCallbackRegistered) runCatching { cm.unregisterNetworkCallback(cellularCallback) }
+            if (vpnCallbackRegistered) runCatching { cm.unregisterNetworkCallback(vpnCallback) }
+        }
+        wifiCallbackRegistered = false
+        cellularCallbackRegistered = false
+        vpnCallbackRegistered = false
         wifiNetworks.clear()
         cellularNetworks.clear()
         vpnNetworks.clear()
         latestCallbackWifiInfo = null
-        registered = false
+        tetheringMonitor?.stop()
+    }
+
+    fun tetheringNetworkIdentifier(): String {
+        val interfaceName = tetheringMonitor?.wifiInterfaceName().orEmpty()
+        return if (interfaceName.isNotBlank()) {
+            "Wi-Fi hotspot interface: $interfaceName · UID_TETHERING aggregate"
+        } else {
+            "Android system UID_TETHERING (aggregate)"
+        }
+    }
+
+    fun resetTetheringUsageBaseline() {
+        usageBaselinePrefs.edit()
+            .putLong(KEY_TETHERING_RESET_AT_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun queryTetheringUsage(range: com.arc2898.selftrack.model.NetworkRange): Long? {
+        if (!PermissionChecker.check(context).usageAccessGranted) return null
+        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager ?: return null
+        val now = System.currentTimeMillis()
+        if (now <= 0L) return null
+
+        val dayStart = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val selectedStart = when (range) {
+            com.arc2898.selftrack.model.NetworkRange.TODAY -> dayStart.timeInMillis
+            com.arc2898.selftrack.model.NetworkRange.SEVEN_DAYS -> {
+                dayStart.add(Calendar.DAY_OF_YEAR, -6)
+                dayStart.timeInMillis
+            }
+            com.arc2898.selftrack.model.NetworkRange.ALL_TIME -> 0L
+        }
+        val resetAt = usageBaselinePrefs.getLong(KEY_TETHERING_RESET_AT_MS, 0L)
+        val startMs = maxOf(selectedStart, resetAt)
+        if (startMs >= now) return 0L
+
+        var totalBytes = 0L
+        val transports = intArrayOf(
+            ConnectivityManager.TYPE_WIFI,
+            ConnectivityManager.TYPE_MOBILE
+        )
+        for (transport in transports) {
+            val stats = runCatching {
+                nsm.querySummary(transport, null, startMs, now)
+            }.getOrNull() ?: return null
+
+            try {
+                val bucket = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    if (!stats.getNextBucket(bucket)) break
+                    if (bucket.uid == NetworkStats.Bucket.UID_TETHERING) {
+                        totalBytes += bucket.rxBytes.coerceAtLeast(0L)
+                        totalBytes += bucket.txBytes.coerceAtLeast(0L)
+                    }
+                }
+            } catch (_: SecurityException) {
+                return null
+            } catch (_: RuntimeException) {
+                return null
+            } finally {
+                runCatching { stats.close() }
+            }
+        }
+        return totalBytes
     }
 
     private fun seedBaselines() {
@@ -454,7 +561,7 @@ class NetworkCollector(private val context: Context) {
         }
 
         val ssidKey = when {
-            hasRealSsid -> "ssid_${rawSsid.lowercase()}"
+            hasRealSsid -> "ssid_$rawSsid"
             rawBssid.isNotBlank() -> "bssid_${rawBssid.lowercase()}"
             netId >= 0 -> "netid_$netId"
             else -> "wifi_unknown"
@@ -497,7 +604,7 @@ class NetworkCollector(private val context: Context) {
         val slotIndex = matchedInfo?.simSlotIndex ?: 0
         val carrier = matchedInfo?.carrierName?.toString()?.takeIf { it.isNotBlank() }
             ?: matchedInfo?.displayName?.toString()?.takeIf { it.isNotBlank() }
-            ?: telephonyManager?.networkOperatorName?.takeIf { it.isNotBlank() }
+            ?: runCatching { telephonyManager?.networkOperatorName }.getOrNull()?.takeIf { it.isNotBlank() }
             ?: "Mobile Carrier"
 
         val displayName = if (matchedInfo != null) {
@@ -547,14 +654,14 @@ class NetworkCollector(private val context: Context) {
             for (cell in cellInfoList) {
                 if (!cell.isRegistered) continue
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is android.telephony.CellInfoNr) {
-                    return "5G SA"
+                    return "5G NR"
                 }
             }
         }
 
         val netType = runCatching { tm.dataNetworkType }.getOrDefault(TelephonyManager.NETWORK_TYPE_UNKNOWN)
         return when (netType) {
-            TelephonyManager.NETWORK_TYPE_NR -> "5G SA"
+            TelephonyManager.NETWORK_TYPE_NR -> "5G NR"
             TelephonyManager.NETWORK_TYPE_LTE -> "4G LTE"
             TelephonyManager.NETWORK_TYPE_HSPAP,
             TelephonyManager.NETWORK_TYPE_HSPA,
@@ -614,32 +721,36 @@ class NetworkCollector(private val context: Context) {
         if (nsm != null) {
             runCatching {
                 val wifiStats = nsm.querySummary(ConnectivityManager.TYPE_WIFI, null, startMs, endMs)
-                val bucket = NetworkStats.Bucket()
-                while (wifiStats.hasNextBucket()) {
-                    wifiStats.getNextBucket(bucket)
-                    wifiByUid[bucket.uid] = (wifiByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                try {
+                    val bucket = NetworkStats.Bucket()
+                    while (wifiStats.hasNextBucket()) {
+                        if (!wifiStats.getNextBucket(bucket)) break
+                        wifiByUid[bucket.uid] = (wifiByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                    }
+                } finally {
+                    wifiStats.close()
                 }
-                wifiStats.close()
             }
             runCatching {
                 val mobStats = nsm.querySummary(ConnectivityManager.TYPE_MOBILE, null, startMs, endMs)
-                val bucket = NetworkStats.Bucket()
-                while (mobStats.hasNextBucket()) {
-                    mobStats.getNextBucket(bucket)
-                    mobileByUid[bucket.uid] = (mobileByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                try {
+                    val bucket = NetworkStats.Bucket()
+                    while (mobStats.hasNextBucket()) {
+                        if (!mobStats.getNextBucket(bucket)) break
+                        mobileByUid[bucket.uid] = (mobileByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                    }
+                } finally {
+                    mobStats.close()
                 }
-                mobStats.close()
             }
         }
 
         val packages = HashSet<String>()
         packages.addAll(fgMap.keys)
 
-        val uidPackages = HashMap<Int, String>()
         runCatching {
             val apps = pm.getInstalledApplications(0)
             for (app in apps) {
-                uidPackages[app.uid] = app.packageName
                 if (wifiByUid.containsKey(app.uid) || mobileByUid.containsKey(app.uid)) {
                     packages.add(app.packageName)
                 }
@@ -664,7 +775,47 @@ class NetworkCollector(private val context: Context) {
             }
         }
 
-        return result.sortedByDescending { it.totalNetworkBytes + it.foregroundTimeMs / 10L }.take(25)
+        return result.sortedWith(
+            compareByDescending<AppUsageItem> { it.foregroundTimeMs }
+                .thenByDescending { it.totalNetworkBytes }
+        ).take(25)
+    }
+    @RequiresApi(36)
+    private class Api36TetheringMonitor(context: Context) {
+        private val manager = context.getSystemService(TetheringManager::class.java)
+
+        @Volatile
+        private var activeWifiInterface: String = ""
+
+        private val callback = object : TetheringManager.TetheringEventCallback {
+            override fun onTetheredInterfacesChanged(interfaces: MutableSet<TetheringInterface>) {
+                activeWifiInterface = interfaces
+                    .filter { it.getType() == TetheringManager.TETHERING_WIFI }
+                    .map { it.getInterface() }
+                    .distinct()
+                    .joinToString()
+            }
+        }
+
+        fun start() {
+            runCatching {
+                manager?.registerTetheringEventCallback(
+                    ContextCompat.getMainExecutor(context),
+                    callback
+                )
+            }
+        }
+
+        fun stop() {
+            runCatching { manager?.unregisterTetheringEventCallback(callback) }
+            activeWifiInterface = ""
+        }
+
+        fun wifiInterfaceName(): String = activeWifiInterface
+    }
+
+    companion object {
+        private const val KEY_TETHERING_RESET_AT_MS = "tethering_reset_at_ms"
     }
 }
 
@@ -708,22 +859,42 @@ class DeviceStatsCollector(private val context: Context) {
 }
 
 class StorageCollector(private val context: Context) {
+    private var appDataBytesCache = 0L
+    private var appDataCacheUpdatedAtMs = 0L
+
+    @Synchronized
     fun readStorageStats(): com.arc2898.selftrack.model.StorageStats {
         val stat = StatFs(Environment.getDataDirectory().path)
         val totalBytes = stat.totalBytes.coerceAtLeast(1L)
         val freeBytes = stat.availableBytes.coerceAtLeast(0L)
         val usedBytes = (totalBytes - freeBytes).coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
 
-        val appDataBytes = runCatching { context.filesDir?.length() ?: 0L }.getOrDefault(0L)
-        val systemBytes = (totalBytes * 0.15f).toLong()
+        // Recursive directory sizing is throttled because this collector runs once per second.
+        if (appDataCacheUpdatedAtMs == 0L || now - appDataCacheUpdatedAtMs >= 60_000L) {
+            val appDirectories = listOfNotNull(
+                context.dataDir,
+                context.externalCacheDir
+            ).distinctBy { it.absolutePath }
+
+            appDataBytesCache = appDirectories.sumOf { directory ->
+                runCatching {
+                    directory.walkTopDown()
+                        .filter { it.isFile }
+                        .sumOf { file -> file.length().coerceAtLeast(0L) }
+                }.getOrDefault(0L)
+            }
+            appDataCacheUpdatedAtMs = now
+        }
+
         val usedPercent = ((usedBytes.toDouble() / totalBytes.toDouble()) * 100).toInt().coerceIn(0, 100)
 
         return com.arc2898.selftrack.model.StorageStats(
             totalBytes = totalBytes,
             freeBytes = freeBytes,
             usedBytes = usedBytes,
-            systemBytes = systemBytes,
-            appDataBytes = appDataBytes,
+            systemBytes = 0L,
+            appDataBytes = appDataBytesCache,
             usedPercent = usedPercent
         )
     }

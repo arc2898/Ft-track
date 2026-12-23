@@ -106,7 +106,7 @@ fun DeviceScreen(
                     ) {
                         DetailStatRow("Used Space", Formatters.formatBytes(storage.usedBytes))
                         DetailStatRow("Free Space", Formatters.formatBytes(storage.freeBytes))
-                        DetailStatRow("System Estimated", Formatters.formatBytes(storage.systemBytes))
+                        DetailStatRow("App Private Data", Formatters.formatBytes(storage.appDataBytes))
                         DetailStatRow("Total Storage", Formatters.formatBytes(storage.totalBytes))
                     }
                 }
@@ -127,7 +127,7 @@ fun DeviceScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Screen & Activity Usage (Today)",
+                        text = "Screen & Activity (while monitoring)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -149,7 +149,7 @@ fun DeviceScreen(
                 ) {
                     InfoStat("System Uptime", Formatters.formatDurationCompact(dev.uptimeMs))
                     InfoStat("Since Boot", Formatters.formatDurationCompact(dev.elapsedRealtimeMs))
-                    InfoStat("Deep Sleep", "${dev.deepSleepPercent}%")
+                    InfoStat("Suspend", "${dev.deepSleepPercent}%")
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 

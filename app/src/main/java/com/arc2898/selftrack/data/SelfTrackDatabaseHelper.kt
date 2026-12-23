@@ -187,18 +187,20 @@ class SelfTrackDatabaseHelper(context: Context) :
             }
         }
 
+        if (maxPoints <= 0) return emptyList<BatteryPoint>() to emptyList()
         if (allBat.size <= maxPoints) return allBat to allNet
+        if (maxPoints == 1) {
+            return listOf(allBat.last()) to listOf(allNet.last())
+        }
 
-        // Downsample evenly while preserving endpoints
-        val step = allBat.size.toDouble() / maxPoints
+        // Pick indices across [0, lastIndex] so both endpoints are guaranteed to survive.
         val sampledBat = ArrayList<BatteryPoint>(maxPoints)
         val sampledNet = ArrayList<NetworkPoint>(maxPoints)
-        var idx = 0.0
-        while (idx.toInt() < allBat.size && sampledBat.size < maxPoints) {
-            val i = idx.toInt()
-            sampledBat += allBat[i]
-            sampledNet += allNet[i]
-            idx += step
+        val lastIndex = allBat.lastIndex
+        for (pointIndex in 0 until maxPoints) {
+            val sourceIndex = (pointIndex.toLong() * lastIndex / (maxPoints - 1)).toInt()
+            sampledBat += allBat[sourceIndex]
+            sampledNet += allNet[sourceIndex]
         }
         return sampledBat to sampledNet
     }
