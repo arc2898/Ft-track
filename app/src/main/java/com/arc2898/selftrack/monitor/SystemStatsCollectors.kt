@@ -16,6 +16,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TetheringInterface
+import android.net.TetheringManager
 import android.net.TrafficStats
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
@@ -29,6 +31,7 @@ import android.os.SystemClock
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.arc2898.selftrack.model.AppUsageItem
@@ -266,6 +269,18 @@ class NetworkCollector(private val context: Context) {
     @Volatile
     private var registered = false
 
+    private val tetheringMonitor: Api36TetheringMonitor? =
+        if (Build.VERSION.SDK_INT >= 36) {
+            runCatching { Api36TetheringMonitor(context) }.getOrNull()
+        } else {
+            null
+        }
+
+    private val usageBaselinePrefs = context.applicationContext.getSharedPreferences(
+        "self_track_usage_baselines",
+        Context.MODE_PRIVATE
+    )
+
     private var prevTotalRx = -1L
     private var prevTotalTx = -1L
     private var prevMobileRx = -1L
@@ -334,6 +349,7 @@ class NetworkCollector(private val context: Context) {
     fun start() {
         if (registered) return
         val cm = connectivityManager ?: return
+        tetheringMonitor?.start()
         runCatching {
             val wifiReq = NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -366,6 +382,77 @@ class NetworkCollector(private val context: Context) {
         vpnNetworks.clear()
         latestCallbackWifiInfo = null
         registered = false
+        tetheringMonitor?.stop()
+    }
+
+    fun tetheringNetworkIdentifier(): String {
+        val interfaceName = tetheringMonitor?.wifiInterfaceName().orEmpty()
+        return if (interfaceName.isNotBlank()) {
+            "Wi-Fi hotspot interface: $interfaceName · UID_TETHERING aggregate"
+        } else {
+            "Android system UID_TETHERING (aggregate)"
+        }
+    }
+
+    fun resetTetheringUsageBaseline() {
+        usageBaselinePrefs.edit()
+            .putLong(KEY_TETHERING_RESET_AT_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun queryTetheringUsage(range: com.arc2898.selftrack.model.NetworkRange): Long? {
+        if (!PermissionChecker.check(context).usageAccessGranted) return null
+        val nsm = context.getSystemService(Context.NETWORK_STATS_SERVICE) as? NetworkStatsManager ?: return null
+        val now = System.currentTimeMillis()
+        if (now <= 0L) return null
+
+        val dayStart = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val selectedStart = when (range) {
+            com.arc2898.selftrack.model.NetworkRange.TODAY -> dayStart.timeInMillis
+            com.arc2898.selftrack.model.NetworkRange.SEVEN_DAYS -> {
+                dayStart.add(Calendar.DAY_OF_YEAR, -6)
+                dayStart.timeInMillis
+            }
+            com.arc2898.selftrack.model.NetworkRange.ALL_TIME -> 0L
+        }
+        val resetAt = usageBaselinePrefs.getLong(KEY_TETHERING_RESET_AT_MS, 0L)
+        val startMs = maxOf(selectedStart, resetAt)
+        if (startMs >= now) return 0L
+
+        var totalBytes = 0L
+        val transports = intArrayOf(
+            ConnectivityManager.TYPE_WIFI,
+            ConnectivityManager.TYPE_MOBILE
+        )
+        for (transport in transports) {
+            val stats = runCatching {
+                nsm.querySummary(transport, null, startMs, now)
+            }.getOrNull() ?: return null
+
+            try {
+                val bucket = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    if (!stats.getNextBucket(bucket)) break
+                    if (bucket.uid == NetworkStats.Bucket.UID_TETHERING) {
+                        totalBytes += bucket.rxBytes.coerceAtLeast(0L)
+                        totalBytes += bucket.txBytes.coerceAtLeast(0L)
+                    }
+                }
+            } catch (_: SecurityException) {
+                return null
+            } catch (_: RuntimeException) {
+                return null
+            } finally {
+                runCatching { stats.close() }
+            }
+        }
+        return totalBytes
     }
 
     private fun seedBaselines() {
@@ -665,6 +752,43 @@ class NetworkCollector(private val context: Context) {
         }
 
         return result.sortedByDescending { it.totalNetworkBytes + it.foregroundTimeMs / 10L }.take(25)
+    }
+    @RequiresApi(36)
+    private class Api36TetheringMonitor(context: Context) {
+        private val manager = context.getSystemService(TetheringManager::class.java)
+
+        @Volatile
+        private var activeWifiInterface: String = ""
+
+        private val callback = object : TetheringManager.TetheringEventCallback {
+            override fun onTetheredInterfacesChanged(interfaces: MutableSet<TetheringInterface>) {
+                activeWifiInterface = interfaces
+                    .filter { it.getType() == TetheringManager.TETHERING_WIFI }
+                    .map { it.getInterface() }
+                    .distinct()
+                    .joinToString()
+            }
+        }
+
+        fun start() {
+            runCatching {
+                manager?.registerTetheringEventCallback(
+                    ContextCompat.getMainExecutor(context),
+                    callback
+                )
+            }
+        }
+
+        fun stop() {
+            runCatching { manager?.unregisterTetheringEventCallback(callback) }
+            activeWifiInterface = ""
+        }
+
+        fun wifiInterfaceName(): String = activeWifiInterface
+    }
+
+    companion object {
+        private const val KEY_TETHERING_RESET_AT_MS = "tethering_reset_at_ms"
     }
 }
 

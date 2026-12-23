@@ -124,10 +124,16 @@ class SelfTrackEngine(context: Context) {
             refreshHistorySeriesLocked()
             val perms = PermissionChecker.check(appContext)
             val appUsage = if (perms.usageAccessGranted) networkCollector.queryTodayAppUsage() else emptyList()
+            val tetheringBytes = if (perms.usageAccessGranted) {
+                networkCollector.queryTetheringUsage(NetworkRange.TODAY)
+            } else null
             _uiState.value = _uiState.value.copy(
                 batterySessions = cachedSessions,
                 appUsageList = appUsage,
-                permissions = perms
+                permissions = perms,
+                tetheringUsageBytes = tetheringBytes ?: 0L,
+                tetheringUsageAvailable = tetheringBytes != null,
+                tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
             )
             sampleOnce()
         }
@@ -185,9 +191,15 @@ class SelfTrackEngine(context: Context) {
         scope.launch(Dispatchers.IO) {
             val perms = PermissionChecker.check(appContext)
             val apps = if (perms.usageAccessGranted) networkCollector.queryTodayAppUsage() else emptyList()
+            val tetheringBytes = if (perms.usageAccessGranted) {
+                networkCollector.queryTetheringUsage(_uiState.value.selectedNetworkBreakdownRange)
+            } else null
             _uiState.value = _uiState.value.copy(
                 permissions = perms,
-                appUsageList = apps
+                appUsageList = apps,
+                tetheringUsageBytes = tetheringBytes ?: 0L,
+                tetheringUsageAvailable = tetheringBytes != null,
+                tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
             )
         }
     }
@@ -212,6 +224,14 @@ class SelfTrackEngine(context: Context) {
             flushPendingNetworkDeltasLocked()
             refreshNetworkBreakdownFromDbLocked()
             publishMergedNetworkLists()
+            val tetheringBytes = if (_uiState.value.permissions.usageAccessGranted) {
+                networkCollector.queryTetheringUsage(range)
+            } else null
+            _uiState.value = _uiState.value.copy(
+                tetheringUsageBytes = tetheringBytes ?: 0L,
+                tetheringUsageAvailable = tetheringBytes != null,
+                tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
+            )
         }
     }
 
@@ -267,6 +287,7 @@ class SelfTrackEngine(context: Context) {
             synchronized(liveNetworkBuffer) { liveNetworkBuffer.clear() }
             activeBatterySession = null
             currentDailyStats = DailyDeviceStats(dayKey = Formatters.dayKey())
+            networkCollector.resetTetheringUsageBaseline()
             db.clearAllData()
             cachedSessions = emptyList()
             cachedWifiFromDb = emptyList()
@@ -279,6 +300,8 @@ class SelfTrackEngine(context: Context) {
                 batterySessions = emptyList(),
                 wifiUsageList = emptyList(),
                 simUsageList = emptyList(),
+                tetheringUsageBytes = 0L,
+                tetheringUsageAvailable = false,
                 totalWifiRxBytes = 0L,
                 totalWifiTxBytes = 0L,
                 totalMobileRxBytes = 0L,
@@ -465,10 +488,22 @@ class SelfTrackEngine(context: Context) {
                 if (shouldRefreshHistory) {
                     cachedSessions = db.getRecentBatterySessions(30)
                     refreshHistorySeriesLocked()
-                    if (perms.usageAccessGranted) {
-                        val apps = networkCollector.queryTodayAppUsage()
-                        _uiState.value = _uiState.value.copy(appUsageList = apps)
+                    val apps = if (perms.usageAccessGranted) {
+                        networkCollector.queryTodayAppUsage()
+                    } else {
+                        emptyList()
                     }
+                    val tetheringBytes = if (perms.usageAccessGranted) {
+                        networkCollector.queryTetheringUsage(_uiState.value.selectedNetworkBreakdownRange)
+                    } else {
+                        null
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        appUsageList = apps,
+                        tetheringUsageBytes = tetheringBytes ?: 0L,
+                        tetheringUsageAvailable = tetheringBytes != null,
+                        tetheringNetworkIdentifier = networkCollector.tetheringNetworkIdentifier()
+                    )
                 }
             }
         }
