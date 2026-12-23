@@ -97,7 +97,7 @@ data class BatteryHealthReport(
     val grade: BatteryHealthGrade = BatteryHealthGrade.EXCELLENT,
     val estimatedCapacityMah: Int = 0,
     val designCapacityMah: Int = 4500,
-    val capacityRetentionPercent: Int = 100,
+    val capacityRetentionPercent: Int = -1,
     val ratePercentPerHour: Float = 0f,
     val estimatedTimeRemainingMs: Long = -1L,
     val thermalStressMinutesToday: Int = 0,

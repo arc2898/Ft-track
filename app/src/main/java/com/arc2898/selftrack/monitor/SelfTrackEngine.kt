@@ -3,6 +3,7 @@ package com.arc2898.selftrack.monitor
 import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
+import android.os.SystemClock
 import com.arc2898.selftrack.data.DailyDeviceStats
 import com.arc2898.selftrack.data.PreferencesStore
 import com.arc2898.selftrack.data.SelfTrackDatabaseHelper
@@ -93,7 +94,9 @@ class SelfTrackEngine(context: Context) {
     private var lastScreenOnState: Boolean = true
 
     private var smoothedCapacityMah: Int = 0
+    @Volatile
     private var lastBatteryIntent: Intent? = null
+    private var lastSampleElapsedRealtimeMs: Long = 0L
 
     private var lastChargeAlertSessionStartMs: Long = -1L
     private var lastLowAlertSessionStartMs: Long = -1L
@@ -146,6 +149,7 @@ class SelfTrackEngine(context: Context) {
         networkCollector.start()
         currentScreenSessionStartMs = System.currentTimeMillis()
         lastScreenOnState = deviceCollector.isScreenOn()
+        lastSampleElapsedRealtimeMs = SystemClock.elapsedRealtime()
 
         loopJob = scope.launch {
             while (isActive && isRunning) {
@@ -165,6 +169,7 @@ class SelfTrackEngine(context: Context) {
         loopJob?.cancel()
         loopJob = null
         networkCollector.stop()
+        lastSampleElapsedRealtimeMs = 0L
         scope.launch(Dispatchers.IO) {
             flushAllToDb()
         }
@@ -242,37 +247,15 @@ class SelfTrackEngine(context: Context) {
 
     fun runBatteryOptimizationAudit() {
         val state = _uiState.value
-        val curSettings = prefs.settings.value
-        val fixesApplied = mutableListOf<String>()
-
-        if (!curSettings.chargeTargetAlertEnabled) {
-            fixesApplied += "Enabled 85% Smart Charge Protection alert"
+        val warnings = state.batteryHealth.recommendations.count {
+            it.severity == ActionSeverity.WARNING
         }
-        if (!curSettings.overheatAlertEnabled) {
-            fixesApplied += "Enabled 41°C Thermal Stress alert"
+        val summary = if (warnings == 0) {
+            "No warning-level conditions were detected in the latest sample. The score is a telemetry heuristic, not an OEM battery-health test."
+        } else {
+            "Detected $warnings warning-level condition(s). Review the recommendations below; no device settings were changed."
         }
-        if (fixesApplied.isNotEmpty()) {
-            updateSettings {
-                it.copy(
-                    chargeTargetAlertEnabled = true,
-                    overheatAlertEnabled = true
-                )
-            }
-        }
-
-        val issues = state.batteryHealth.recommendations.count { it.severity == ActionSeverity.WARNING }
-        val msg = buildString {
-            if (fixesApplied.isNotEmpty()) {
-                append(fixesApplied.joinToString(". "))
-                append(". ")
-            }
-            if (issues == 0) {
-                append("Battery telemetry looks healthy (${state.batteryHealth.score}/100).")
-            } else {
-                append("Found $issues active battery stress factor(s) below — tap any recommendation to resolve.")
-            }
-        }
-        _uiState.value = _uiState.value.copy(optimizerSummaryMessage = msg)
+        _uiState.value = _uiState.value.copy(optimizerSummaryMessage = summary)
     }
 
     fun dismissOptimizerMessage() {
@@ -347,6 +330,14 @@ class SelfTrackEngine(context: Context) {
 
     private fun sampleOnce() {
         val now = System.currentTimeMillis()
+        val elapsedNow = SystemClock.elapsedRealtime()
+        val sampleDeltaMs = if (isRunning && lastSampleElapsedRealtimeMs > 0L) {
+            (elapsedNow - lastSampleElapsedRealtimeMs).coerceIn(0L, 5_000L)
+        } else {
+            0L
+        }
+        lastSampleElapsedRealtimeMs = elapsedNow
+        val sampleDeltaSec = (sampleDeltaMs / 1_000L).toInt()
         tickCounter++
         ensureTodayStats(now)
 
@@ -374,15 +365,23 @@ class SelfTrackEngine(context: Context) {
             currentScreenSessionStartMs = now
         }
         if (screenOn) {
-            currentDailyStats = currentDailyStats.copy(screenOnMs = currentDailyStats.screenOnMs + 1000L)
+            currentDailyStats = currentDailyStats.copy(
+                screenOnMs = currentDailyStats.screenOnMs + sampleDeltaMs
+            )
         } else {
-            currentDailyStats = currentDailyStats.copy(screenOffMs = currentDailyStats.screenOffMs + 1000L)
+            currentDailyStats = currentDailyStats.copy(
+                screenOffMs = currentDailyStats.screenOffMs + sampleDeltaMs
+            )
         }
-        if (bat.tempC >= 39.5f) {
-            currentDailyStats = currentDailyStats.copy(thermalStressSec = currentDailyStats.thermalStressSec + 1)
+        if (sampleDeltaSec > 0 && bat.tempC >= 39.5f) {
+            currentDailyStats = currentDailyStats.copy(
+                thermalStressSec = currentDailyStats.thermalStressSec + sampleDeltaSec
+            )
         }
-        if (bat.isCharging && abs(bat.powerWatts) >= 14f) {
-            currentDailyStats = currentDailyStats.copy(fastChargeSec = currentDailyStats.fastChargeSec + 1)
+        if (sampleDeltaSec > 0 && bat.isCharging && abs(bat.powerWatts) >= 14f) {
+            currentDailyStats = currentDailyStats.copy(
+                fastChargeSec = currentDailyStats.fastChargeSec + sampleDeltaSec
+            )
         }
 
         // Accumulate separate Wi-Fi-to-Wi-Fi and SIM-to-SIM deltas
@@ -439,7 +438,7 @@ class SelfTrackEngine(context: Context) {
         }
 
         // Update active battery charge/drain session
-        updateBatterySession(bat, screenOn, now)
+        updateBatterySession(bat, screenOn, now, sampleDeltaMs)
 
         // Check smart alerts
         evaluateBatteryAlerts(bat, now)
@@ -547,7 +546,12 @@ class SelfTrackEngine(context: Context) {
         }
     }
 
-    private fun updateBatterySession(bat: BatteryPoint, screenOn: Boolean, nowMs: Long) {
+    private fun updateBatterySession(
+        bat: BatteryPoint,
+        screenOn: Boolean,
+        nowMs: Long,
+        sampleDeltaMs: Long
+    ) {
         val current = activeBatterySession
         if (current == null) {
             activeBatterySession = BatterySession(
@@ -560,7 +564,7 @@ class SelfTrackEngine(context: Context) {
                 peakTempC = bat.tempC,
                 minTempC = bat.tempC,
                 plugType = bat.plugType,
-                screenOnDuringSessionMs = if (screenOn) 1000L else 0L,
+                screenOnDuringSessionMs = if (screenOn) sampleDeltaMs else 0L,
                 sampleCount = 1
             )
             return
@@ -590,7 +594,7 @@ class SelfTrackEngine(context: Context) {
                 peakTempC = bat.tempC,
                 minTempC = bat.tempC,
                 plugType = bat.plugType,
-                screenOnDuringSessionMs = if (screenOn) 1000L else 0L,
+                screenOnDuringSessionMs = if (screenOn) sampleDeltaMs else 0L,
                 sampleCount = 1
             )
         } else {
@@ -603,7 +607,7 @@ class SelfTrackEngine(context: Context) {
                 peakTempC = maxOf(current.peakTempC, bat.tempC),
                 minTempC = minOf(current.minTempC, bat.tempC),
                 plugType = if (bat.plugType != com.arc2898.selftrack.model.PlugType.NONE) bat.plugType else current.plugType,
-                screenOnDuringSessionMs = current.screenOnDuringSessionMs + if (screenOn) 1000L else 0L,
+                screenOnDuringSessionMs = current.screenOnDuringSessionMs + if (screenOn) sampleDeltaMs else 0L,
                 sampleCount = n
             )
         }
@@ -668,12 +672,17 @@ class SelfTrackEngine(context: Context) {
             }
         }
 
-        val estCap = if (smoothedCapacityMah > 0) smoothedCapacityMah else designMah
-        val retentionPct = ((estCap * 100f) / designMah).toInt().coerceIn(50, 105)
+        val estCap = smoothedCapacityMah
+        val retentionPct = if (estCap > 0) {
+            ((estCap * 100f) / designMah).toInt().coerceIn(50, 105)
+        } else {
+            -1
+        }
+        val capacityForRate = estCap.takeIf { it > 0 } ?: designMah
 
-        // Rate %/hr from currentMa vs capacity, blended with recent level slope
+        // Rate %/hr uses measured capacity when the OS reports it, otherwise design capacity.
         val currentBasedRate = if (abs(bat.currentMa) > 20f) {
-            (bat.currentMa / estCap.toFloat()) * 100f
+            (bat.currentMa / capacityForRate.toFloat()) * 100f
         } else {
             0f
         }
@@ -706,7 +715,7 @@ class SelfTrackEngine(context: Context) {
         // Compute Battery Health Score (0-100)
         var score = 100
         if (bat.healthCode != BatteryManager.BATTERY_HEALTH_GOOD) score -= 25
-        if (retentionPct < 95) score -= ((95 - retentionPct).coerceAtMost(25))
+        if (retentionPct in 0..94) score -= ((95 - retentionPct).coerceAtMost(25))
         val thermalMin = currentDailyStats.thermalStressSec / 60
         if (thermalMin > 0) score -= (thermalMin / 2).coerceAtMost(15)
         if (bat.tempC >= 40f) score -= 8 else if (bat.tempC >= 37f) score -= 3
@@ -787,7 +796,7 @@ class SelfTrackEngine(context: Context) {
             recs += OptimizationAction(
                 id = "charge_limit_alert",
                 title = "Enable Smart 85% Charge Alert",
-                subtitle = "Limiting daily charges to ~85% can double Li-ion cycle lifespan.",
+                subtitle = "Shows a reminder at your chosen charge target. FT-track cannot limit or stop hardware charging.",
                 severity = ActionSeverity.SUGGESTION,
                 actionType = SystemActionType.ENABLE_CHARGE_LIMIT
             )

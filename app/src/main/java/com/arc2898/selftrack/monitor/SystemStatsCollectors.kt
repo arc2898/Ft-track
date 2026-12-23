@@ -701,32 +701,36 @@ class NetworkCollector(private val context: Context) {
         if (nsm != null) {
             runCatching {
                 val wifiStats = nsm.querySummary(ConnectivityManager.TYPE_WIFI, null, startMs, endMs)
-                val bucket = NetworkStats.Bucket()
-                while (wifiStats.hasNextBucket()) {
-                    wifiStats.getNextBucket(bucket)
-                    wifiByUid[bucket.uid] = (wifiByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                try {
+                    val bucket = NetworkStats.Bucket()
+                    while (wifiStats.hasNextBucket()) {
+                        if (!wifiStats.getNextBucket(bucket)) break
+                        wifiByUid[bucket.uid] = (wifiByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                    }
+                } finally {
+                    wifiStats.close()
                 }
-                wifiStats.close()
             }
             runCatching {
                 val mobStats = nsm.querySummary(ConnectivityManager.TYPE_MOBILE, null, startMs, endMs)
-                val bucket = NetworkStats.Bucket()
-                while (mobStats.hasNextBucket()) {
-                    mobStats.getNextBucket(bucket)
-                    mobileByUid[bucket.uid] = (mobileByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                try {
+                    val bucket = NetworkStats.Bucket()
+                    while (mobStats.hasNextBucket()) {
+                        if (!mobStats.getNextBucket(bucket)) break
+                        mobileByUid[bucket.uid] = (mobileByUid[bucket.uid] ?: 0L) + bucket.rxBytes + bucket.txBytes
+                    }
+                } finally {
+                    mobStats.close()
                 }
-                mobStats.close()
             }
         }
 
         val packages = HashSet<String>()
         packages.addAll(fgMap.keys)
 
-        val uidPackages = HashMap<Int, String>()
         runCatching {
             val apps = pm.getInstalledApplications(0)
             for (app in apps) {
-                uidPackages[app.uid] = app.packageName
                 if (wifiByUid.containsKey(app.uid) || mobileByUid.containsKey(app.uid)) {
                     packages.add(app.packageName)
                 }
@@ -751,7 +755,10 @@ class NetworkCollector(private val context: Context) {
             }
         }
 
-        return result.sortedByDescending { it.totalNetworkBytes + it.foregroundTimeMs / 10L }.take(25)
+        return result.sortedWith(
+            compareByDescending<AppUsageItem> { it.foregroundTimeMs }
+                .thenByDescending { it.totalNetworkBytes }
+        ).take(25)
     }
     @RequiresApi(36)
     private class Api36TetheringMonitor(context: Context) {
