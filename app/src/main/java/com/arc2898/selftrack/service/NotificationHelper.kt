@@ -83,6 +83,8 @@ object NotificationHelper {
         val chargeLabel = when (battery.statusText) {
             "Full" -> "⚡ Full"
             "Charging" -> "⚡ Charging"
+            "Not Charging" -> "⏸ Not charging"
+            "Plugged" -> "🔌 Plugged in"
             else -> "🔋 Discharging"
         }
         val titleText = "$chargeLabel • ${battery.level}%"
